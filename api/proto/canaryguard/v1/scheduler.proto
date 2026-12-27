@@ -1,0 +1,265 @@
+syntax = "proto3";
+
+package canaryguard.v1;
+
+import "canaryguard/v1/control.proto";
+import "canaryguard/v1/options.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+// Расписания. Модуль scheduler.
+service ScheduleService {
+  rpc CreateSchedule(CreateScheduleRequest) returns (CreateScheduleResponse) {
+    option (scope) = "schedules:write";
+  }
+  rpc ListSchedules(ListSchedulesRequest) returns (ListSchedulesResponse) {
+    option (scope) = "schedules:read";
+  }
+  rpc UpdateSchedule(UpdateScheduleRequest) returns (UpdateScheduleResponse) {
+    option (scope) = "schedules:write";
+  }
+  rpc DeleteSchedule(DeleteScheduleRequest) returns (DeleteScheduleResponse) {
+    option (scope) = "schedules:write";
+  }
+  // Три ближайших срока для формы. Заодно проверяет cron и часовой пояс.
+  rpc PreviewSchedule(PreviewScheduleRequest) returns (PreviewScheduleResponse) {
+    option (scope) = "schedules:read";
+  }
+}
+
+// Запуски и их статусы. Модуль scheduler.
+service RunService {
+  // Запуск вручную, минуя расписание.
+  rpc StartRun(StartRunRequest) returns (StartRunResponse) {
+    option (scope) = "runs:start";
+  }
+  rpc GetRun(GetRunRequest) returns (GetRunResponse) {
+    option (scope) = "runs:read";
+  }
+  // Новые сверху.
+  rpc ListRuns(ListRunsRequest) returns (ListRunsResponse) {
+    option (scope) = "runs:read";
+  }
+  // Поток завершённых запусков. Читатель хранит позицию у себя и после обрыва
+  // продолжает с неё. Исправленный LOST приходит ещё раз с новой позицией.
+  // Позиции растут, но бывают с пропусками.
+  rpc WatchFinished(WatchFinishedRequest) returns (stream WatchFinishedResponse) {
+    option (scope) = "internal";
+  }
+}
+
+// Всё, что нужно агенту. Он сам ходит на сервер, поэтому может стоять за NAT.
+// Модуль scheduler.
+service AgentService {
+  // Ждёт задание до 25 секунд. Если его нет, job пустой. Отдаёт только запуски
+  // тех проектов и пулов, которые разрешены ключу.
+  rpc AcquireJob(AcquireJobRequest) returns (AcquireJobResponse) {
+    option (scope) = "jobs:execute";
+  }
+  // Продлевает аренду на 60 секунд. Агент зовёт его раз в 15 секунд.
+  rpc RenewJob(RenewJobRequest) returns (RenewJobResponse) {
+    option (scope) = "jobs:execute";
+  }
+  // Итог запуска. Повтор с тем же run_id безопасен.
+  rpc CompleteJob(CompleteJobRequest) returns (CompleteJobResponse) {
+    option (scope) = "jobs:execute";
+  }
+  // Ключ, ограниченный пулами, видит агентов только из них. Ключ, ограниченный
+  // проектами без пулов, получает пустой список.
+  rpc ListAgents(ListAgentsRequest) returns (ListAgentsResponse) {
+    option (scope) = "runs:read";
+  }
+}
+
+message Schedule {
+  string id = 1;
+  string project_id = 2;
+  string scenario_id = 3;
+  // Пять полей cron, например "*/5 * * * *".
+  string cron = 4;
+  // Имя из базы IANA, например "Europe/Moscow".
+  string timezone = 5;
+  string pool = 6;
+  bool enabled = 7;
+  google.protobuf.Timestamp next_run_at = 8;
+  // Почему расписание выключила сама платформа, например "scenario was deleted".
+  string disabled_reason = 9;
+}
+
+message CreateScheduleRequest {
+  string scenario_id = 1;
+  string cron = 2;
+  string timezone = 3;
+  string pool = 4;
+}
+message CreateScheduleResponse {
+  Schedule schedule = 1;
+}
+message ListSchedulesRequest {
+  string project_id = 1;
+  // Необязателен.
+  string scenario_id = 2;
+}
+message ListSchedulesResponse {
+  repeated Schedule schedules = 1;
+}
+message UpdateScheduleRequest {
+  string id = 1;
+  string cron = 2;
+  string timezone = 3;
+  string pool = 4;
+  bool enabled = 5;
+}
+message UpdateScheduleResponse {
+  Schedule schedule = 1;
+}
+message DeleteScheduleRequest {
+  string id = 1;
+}
+message DeleteScheduleResponse {}
+message PreviewScheduleRequest {
+  string cron = 1;
+  string timezone = 2;
+}
+message PreviewScheduleResponse {
+  repeated google.protobuf.Timestamp next_runs = 1;
+}
+
+enum RunStatus {
+  RUN_STATUS_UNSPECIFIED = 0;
+  RUN_STATUS_QUEUED = 1;
+  RUN_STATUS_RUNNING = 2;
+  RUN_STATUS_PASSED = 3;
+  RUN_STATUS_FAILED = 4;
+  RUN_STATUS_TIMED_OUT = 5;
+  RUN_STATUS_ERROR = 6;
+  // Агент перестал продлевать аренду. Может смениться другим итогом.
+  // Остальные итоги окончательные.
+  RUN_STATUS_LOST = 7;
+  RUN_STATUS_SKIPPED = 8;
+}
+
+message Run {
+  string id = 1;
+  string project_id = 2;
+  string scenario_id = 3;
+  // Пусто у запуска вручную.
+  string schedule_id = 4;
+  string pool = 5;
+  RunStatus status = 6;
+  // Человекочитаемая причина, если итог не PASSED.
+  string reason = 7;
+  google.protobuf.Timestamp scheduled_at = 8;
+  google.protobuf.Timestamp started_at = 9;
+  google.protobuf.Timestamp finished_at = 10;
+  optional int32 exit_code = 11;
+  string agent = 12;
+  // Растёт при каждой смене статуса. Из двух версий запуска верна та, где
+  // больше.
+  int32 revision = 13;
+}
+
+message StartRunRequest {
+  string scenario_id = 1;
+  string pool = 2;
+  // Случайная строка клиента. Повтор с ней вернёт тот же запуск, а не создаст
+  // второй. Необязательна.
+  string request_id = 3;
+}
+message StartRunResponse {
+  Run run = 1;
+}
+message GetRunRequest {
+  string id = 1;
+}
+message GetRunResponse {
+  Run run = 1;
+}
+message ListRunsRequest {
+  string project_id = 1;
+  // Необязательные фильтры.
+  string scenario_id = 2;
+  repeated RunStatus statuses = 3;
+  // По умолчанию 50, не больше 200.
+  int32 page_size = 4;
+  string page_token = 5;
+}
+message ListRunsResponse {
+  repeated Run runs = 1;
+  // Пусто на последней странице.
+  string next_page_token = 2;
+}
+message WatchFinishedRequest {
+  // Отдавать записи после этой позиции. 0 значит с самого начала.
+  int64 after = 1;
+}
+message WatchFinishedResponse {
+  int64 position = 1;
+  // Запуск, каким он был в этот момент, а не каким стал потом.
+  Run run = 2;
+}
+
+message Job {
+  string run_id = 1;
+  string image = 2;
+  repeated string command = 3;
+  map<string, string> env = 4;
+  Limits limits = 5;
+  google.protobuf.Duration timeout = 6;
+  google.protobuf.Duration silence_timeout = 7;
+  // Токен только на этот запуск: право telemetry:write и больше ничего. Агент
+  // оставляет его себе, а контейнеру выдаёт свой, местный.
+  string telemetry_token = 8;
+}
+
+message AcquireJobRequest {
+  // Имя машины, под которым агент виден в интерфейсе.
+  string agent = 1;
+  string pool = 2;
+}
+message AcquireJobResponse {
+  Job job = 1;
+}
+message RenewJobRequest {
+  string run_id = 1;
+}
+message RenewJobResponse {
+  google.protobuf.Timestamp lease_until = 1;
+}
+
+enum Outcome {
+  OUTCOME_UNSPECIFIED = 0;
+  // Контейнер завершился сам, смотри exit_code.
+  OUTCOME_EXITED = 1;
+  OUTCOME_TIMEOUT = 2;
+  OUTCOME_SILENCE = 3;
+  OUTCOME_OOM_KILLED = 4;
+  OUTCOME_IMAGE_PULL_FAILED = 5;
+  OUTCOME_START_FAILED = 6;
+  // Агент выключали, пока шёл запуск.
+  OUTCOME_AGENT_STOPPED = 7;
+  // Контейнер убил кто-то посторонний: не тест, не агент и не нехватка памяти.
+  OUTCOME_KILLED = 8;
+}
+
+message CompleteJobRequest {
+  string run_id = 1;
+  Outcome outcome = 2;
+  int32 exit_code = 3;
+  google.protobuf.Timestamp started_at = 4;
+  google.protobuf.Timestamp finished_at = 5;
+  // Подробность для человека, например ответ реестра образов.
+  string message = 6;
+}
+message CompleteJobResponse {}
+
+message Agent {
+  string name = 1;
+  string pool = 2;
+  google.protobuf.Timestamp last_seen_at = 3;
+  int32 running = 4;
+}
+message ListAgentsRequest {}
+message ListAgentsResponse {
+  repeated Agent agents = 1;
+}

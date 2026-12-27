@@ -1,0 +1,28 @@
+version: v2
+managed:
+  enabled: true
+  override:
+    - file_option: go_package_prefix
+      value: go.akarpov.ru/canaryguard/api/gen/go
+clean: true
+plugins:
+  - local: [go, tool, -modfile=tools/go.mod, protoc-gen-go]
+    out: gen/go
+    opt: paths=source_relative
+  - local: [go, tool, -modfile=tools/go.mod, protoc-gen-connect-go]
+    out: gen/go
+    opt: paths=source_relative
+  - local: [go, tool, -modfile=tools/go.mod, protoc-gen-connect-openapi]
+    out: gen/openapi
+    strategy: all
+    opt:
+      - path=canaryguard.yaml
+      - content-types=json
+      - with-proto-names
+      - compat=openapi-3.0
+      - short-service-tags
+      - trim-unused-types
+      - base=openapi.base.yaml
+  - local: [npx, --prefix, ../web, protoc-gen-es]
+    out: ../web/src/gen
+    opt: target=ts

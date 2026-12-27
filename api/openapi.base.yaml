@@ -1,0 +1,25 @@
+openapi: 3.1.0
+info:
+  title: CanaryGuard API
+  version: 1.0.0
+  description: |
+    Описание собрано из proto. Каждый метод это POST с телом JSON, имена полей
+    можно писать как здесь или в camelCase. Числа int64 в JSON это строки.
+
+    Право, нужное методу, указано в его описании. Внутренних методов здесь нет,
+    живой поток WatchRun идёт по WebSocket и описан в docs/api.md.
+components:
+  securitySchemes:
+    key:
+      type: http
+      scheme: bearer
+      description: API-ключ cg_...
+    session:
+      type: apiKey
+      in: cookie
+      name: cg_session
+      description: Вход через интерфейс
+    run:
+      type: http
+      scheme: bearer
+      description: Токен одного запуска, контейнер получает его в CANARY_TOKEN

@@ -1,0 +1,75 @@
+name: ci
+
+on:
+  push: { branches: [main] }
+  pull_request:
+
+permissions: { contents: read }
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.27.x", cache-dependency-path: "**/go.sum" }
+      - run: make test-env
+      - run: make check
+      - run: make test
+        env:
+          CI: "1" # без базы тесты падают, а не пропускаются
+          DOCKER_TEST: "1"
+          TEST_DATABASE_URL: postgres://postgres:test@localhost:5499/postgres?sslmode=disable
+          TEST_S3_URL: http://localhost:8333
+
+  generated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.27.x", cache-dependency-path: "**/go.sum" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: make gen
+      - run: git diff --exit-code
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
+      - run: cd web && npm ci && npx playwright install --with-deps chromium
+      - run: make test-web
+
+  sdk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix: { python: ["3.11", "3.14"] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ matrix.python }}" }
+      - run: pip install -e 'sdk/python[dev]' playwright && playwright install --with-deps chromium
+      - run: make test-sdk
+
+  stand:
+    needs: [go, web, sdk]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: make up smoke
+      - run: make down
+      - run: make e2e
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: e2e-log, path: e2e.log }

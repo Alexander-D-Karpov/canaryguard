@@ -1,0 +1,115 @@
+syntax = "proto3";
+
+package canaryguard.v1;
+
+import "canaryguard/v1/options.proto";
+import "google/protobuf/timestamp.proto";
+
+// Вход людей и проверка ключей. Модуль control.
+service AuthService {
+  // Ставит httpOnly-cookie cg_session и возвращает пользователя.
+  rpc Login(LoginRequest) returns (LoginResponse) {
+    option (scope) = "public";
+  }
+  rpc Logout(LogoutRequest) returns (LogoutResponse) {
+    option (scope) = "public";
+  }
+  rpc GetMe(GetMeRequest) returns (GetMeResponse) {
+    option (scope) = "account:read";
+  }
+  // Другие сервисы меняют API-ключ на его права. Ответ кешируют на 30 секунд,
+  // поэтому отозванный ключ перестаёт работать не позже чем через минуту.
+  rpc VerifyKey(VerifyKeyRequest) returns (VerifyKeyResponse) {
+    option (scope) = "internal";
+  }
+}
+
+// API-ключи с точечными правами. Модуль control.
+service KeyService {
+  rpc CreateKey(CreateKeyRequest) returns (CreateKeyResponse) {
+    option (scope) = "keys:write";
+  }
+  rpc ListKeys(ListKeysRequest) returns (ListKeysResponse) {
+    option (scope) = "keys:read";
+  }
+  // Вместе с ключом отзывает все ключи, которые создали с его помощью.
+  rpc RevokeKey(RevokeKeyRequest) returns (RevokeKeyResponse) {
+    option (scope) = "keys:write";
+  }
+}
+
+message User {
+  string id = 1;
+  string login = 2;
+}
+
+message LoginRequest {
+  string login = 1;
+  string password = 2;
+}
+message LoginResponse {
+  User user = 1;
+}
+
+message LogoutRequest {}
+message LogoutResponse {}
+
+message GetMeRequest {}
+message GetMeResponse {
+  User user = 1;
+}
+
+// Что разрешено ключу. Пустой список проектов или пулов значит «любой». Он
+// бывает пустым только с самого начала: удаление проекта список не трогает.
+message Grant {
+  // Например "runs:read". Полный список в common/auth/scope.go.
+  repeated string scopes = 1;
+  repeated string project_ids = 2;
+  // Пулы, из которых агент с этим ключом может брать задания.
+  repeated string pools = 3;
+}
+
+message ApiKey {
+  string id = 1;
+  string name = 2;
+  Grant grant = 3;
+  // Начало ключа, чтобы узнать его в списке. Сам ключ не хранится.
+  string prefix = 4;
+  google.protobuf.Timestamp created_at = 5;
+  // Пусто, если ключ бессрочный.
+  google.protobuf.Timestamp expires_at = 6;
+  google.protobuf.Timestamp last_used_at = 7;
+}
+
+message CreateKeyRequest {
+  string name = 1;
+  // Нельзя выдать больше прав, чем есть у того, кто создаёт ключ. Срок тоже не
+  // может быть позже, чем у создающего ключа.
+  Grant grant = 2;
+  google.protobuf.Timestamp expires_at = 3;
+}
+message CreateKeyResponse {
+  ApiKey key = 1;
+  // Полный ключ вида cg_<id>_<secret>. Показываем один раз.
+  string secret = 2;
+}
+
+message ListKeysRequest {}
+message ListKeysResponse {
+  repeated ApiKey keys = 1;
+}
+
+message RevokeKeyRequest {
+  string id = 1;
+}
+message RevokeKeyResponse {}
+
+message VerifyKeyRequest {
+  string secret = 1;
+}
+message VerifyKeyResponse {
+  string key_id = 1;
+  string name = 2;
+  Grant grant = 3;
+  google.protobuf.Timestamp expires_at = 4;
+}

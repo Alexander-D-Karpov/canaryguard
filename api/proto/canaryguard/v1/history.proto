@@ -1,0 +1,219 @@
+syntax = "proto3";
+
+package canaryguard.v1;
+
+import "canaryguard/v1/options.proto";
+import "canaryguard/v1/scheduler.proto";
+import "canaryguard/v1/telemetry.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+// События, логи и показатели. Модуль history.
+service HistoryService {
+  // Пишет только telemetry. Повтор той же пачки ничего не меняет.
+  rpc AppendEvents(AppendEventsRequest) returns (AppendEventsResponse) {
+    option (scope) = "internal";
+  }
+  // Живой поток запуска. В браузере идёт по WebSocket: метод двусторонний, и
+  // Connect открывает для него именно такое соединение.
+  //
+  // Клиент шлёт один запрос. Сервер отдаёт итог, если он уже есть, прошлые
+  // события, затем новые по мере записи. Итог не закрывает поток: события с
+  // узла, где пропадала связь, приходят позже итога. Поток закрывает клиент, а
+  // сервер только через 10 минут после последней новости о завершённом запуске.
+  // После обрыва клиент подключается снова и передаёт в after последнюю позицию.
+  rpc WatchRun(stream WatchRunRequest) returns (stream WatchRunResponse) {
+    option (scope) = "runs:read";
+  }
+  rpc ListSteps(ListStepsRequest) returns (ListStepsResponse) {
+    option (scope) = "runs:read";
+  }
+  rpc ListLogs(ListLogsRequest) returns (ListLogsResponse) {
+    option (scope) = "runs:read";
+  }
+  rpc ListFiles(ListFilesRequest) returns (ListFilesResponse) {
+    option (scope) = "runs:read";
+  }
+  rpc GetSla(GetSlaRequest) returns (GetSlaResponse) {
+    option (scope) = "runs:read";
+  }
+  // Время и сбои каждого шага. Из этого строятся график и сетка шагов.
+  rpc GetStepStats(GetStepStatsRequest) returns (GetStepStatsResponse) {
+    option (scope) = "runs:read";
+  }
+  // Всё для главного экрана одним запросом.
+  rpc GetOverview(GetOverviewRequest) returns (GetOverviewResponse) {
+    option (scope) = "runs:read";
+  }
+}
+
+// События одного запуска. В этом виде telemetry кладёт их в очередь на диске.
+message RunEvents {
+  string run_id = 1;
+  string project_id = 2;
+  string scenario_id = 3;
+  repeated Event events = 4;
+}
+message AppendEventsRequest {
+  repeated RunEvents batches = 1;
+}
+message AppendEventsResponse {}
+
+message WatchRunRequest {
+  string run_id = 1;
+  // Отдавать события после этой позиции. 0 значит с начала запуска. Позиции
+  // общие для всех запусков, поэтому внутри одного идут с пропусками.
+  int64 after = 2;
+}
+message WatchRunResponse {
+  oneof update {
+    StoredEvent event = 1;
+    // Итог запуска. Может прийти ещё раз: верен тот, у которого больше revision.
+    Run finished = 2;
+  }
+}
+message StoredEvent {
+  int64 position = 1;
+  Event event = 2;
+}
+
+enum StepStatus {
+  STEP_STATUS_UNSPECIFIED = 0;
+  STEP_STATUS_RUNNING = 1;
+  STEP_STATUS_PASSED = 2;
+  STEP_STATUS_FAILED = 3;
+}
+// Если запуск кончился, а шаг так и не ответил, он показан FAILED с причиной
+// запуска. Это считается при чтении и исчезает, если итог исправили.
+message Step {
+  string milestone = 1;
+  string name = 2;
+  StepStatus status = 3;
+  google.protobuf.Timestamp started_at = 4;
+  int32 duration_ms = 5;
+  string error = 6;
+}
+message ListStepsRequest {
+  string run_id = 1;
+}
+message ListStepsResponse {
+  // В порядке начала.
+  repeated Step steps = 1;
+}
+
+message LogLine {
+  int64 position = 1;
+  google.protobuf.Timestamp time = 2;
+  LogLevel level = 3;
+  string step = 4;
+  string text = 5;
+  string milestone = 6;
+}
+message ListLogsRequest {
+  string run_id = 1;
+  int64 after = 2;
+  // По умолчанию 500, не больше 5000.
+  int32 limit = 3;
+}
+message ListLogsResponse {
+  repeated LogLine lines = 1;
+  bool has_more = 2;
+}
+
+message File {
+  string id = 1;
+  string name = 2;
+  string content_type = 3;
+  int32 size = 4;
+  string step = 5;
+  // Путь на том же адресе: /files/<проект>/<запуск>/<файл>.
+  string url = 6;
+  string milestone = 7;
+}
+message ListFilesRequest {
+  string run_id = 1;
+}
+message ListFilesResponse {
+  repeated File files = 1;
+}
+
+// Сколько запусков чем кончилось. ERROR, LOST и SKIPPED идут в excluded и на
+// доступность не влияют.
+message Tally {
+  int32 passed = 1;
+  int32 failed = 2;
+  int32 timed_out = 3;
+  int32 excluded = 4;
+}
+message GetSlaRequest {
+  string scenario_id = 1;
+  // Час, сутки, 7 или 30 дней назад от текущего момента.
+  google.protobuf.Duration window = 2;
+}
+message GetSlaResponse {
+  Tally total = 1;
+  // passed / (passed + failed + timed_out). Пусто, если делить не на что.
+  optional double ratio = 2;
+  repeated SlaBucket buckets = 3;
+}
+message SlaBucket {
+  google.protobuf.Timestamp start = 1;
+  Tally tally = 2;
+}
+
+message GetStepStatsRequest {
+  string scenario_id = 1;
+  google.protobuf.Duration window = 2;
+}
+message GetStepStatsResponse {
+  // Весь сценарий целиком: время запусков от старта до конца.
+  StepStats run = 1;
+  // В порядке выполнения.
+  repeated StepStats steps = 2;
+}
+message StepStats {
+  string milestone = 1;
+  string step = 2;
+  Percentiles latency = 3;
+  int32 passed = 4;
+  int32 failed = 5;
+  // 48 отрезков равной длины. Пустые тоже есть, у них passed и failed равны 0.
+  repeated StepBucket buckets = 6;
+}
+message StepBucket {
+  google.protobuf.Timestamp start = 1;
+  Percentiles latency = 2;
+  int32 passed = 3;
+  int32 failed = 4;
+}
+// Считается только по успешным. Если их не было, сообщения нет совсем.
+message Percentiles {
+  double p50_ms = 1;
+  double p95_ms = 2;
+  double p99_ms = 3;
+}
+
+message GetOverviewRequest {
+  string project_id = 1;
+  google.protobuf.Duration window = 2;
+}
+message GetOverviewResponse {
+  // Только сценарии, у которых были запуски. Остальные есть в ListScenarios.
+  repeated ScenarioHealth scenarios = 1;
+}
+message ScenarioHealth {
+  string scenario_id = 1;
+  Tally tally = 2;
+  optional double ratio = 3;
+  // Пусто, если успешных запусков не было.
+  optional double p95_ms = 4;
+  // Последние 60 запусков, старые слева.
+  repeated RunPoint recent = 5;
+}
+message RunPoint {
+  string run_id = 1;
+  RunStatus status = 2;
+  int32 duration_ms = 3;
+  google.protobuf.Timestamp finished_at = 4;
+  string reason = 5;
+}

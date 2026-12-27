@@ -1,0 +1,200 @@
+syntax = "proto3";
+
+package canaryguard.v1;
+
+import "canaryguard/v1/options.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+// Проекты. Модуль control.
+service ProjectService {
+  rpc CreateProject(CreateProjectRequest) returns (CreateProjectResponse) {
+    option (scope) = "projects:write";
+  }
+  rpc GetProject(GetProjectRequest) returns (GetProjectResponse) {
+    option (scope) = "projects:read";
+  }
+  rpc ListProjects(ListProjectsRequest) returns (ListProjectsResponse) {
+    option (scope) = "projects:read";
+  }
+  rpc UpdateProject(UpdateProjectRequest) returns (UpdateProjectResponse) {
+    option (scope) = "projects:write";
+  }
+  // Удаляет проект вместе со сценариями и секретами. Расписания scheduler
+  // выключит сам, когда не найдёт сценарий. История запусков доживает свой срок.
+  rpc DeleteProject(DeleteProjectRequest) returns (DeleteProjectResponse) {
+    option (scope) = "projects:write";
+  }
+}
+
+// Сценарий: какой образ запускать и с какими лимитами. Модуль control.
+service ScenarioService {
+  rpc CreateScenario(CreateScenarioRequest) returns (CreateScenarioResponse) {
+    option (scope) = "scenarios:write";
+  }
+  rpc GetScenario(GetScenarioRequest) returns (GetScenarioResponse) {
+    option (scope) = "scenarios:read";
+  }
+  rpc ListScenarios(ListScenariosRequest) returns (ListScenariosResponse) {
+    option (scope) = "scenarios:read";
+  }
+  rpc UpdateScenario(UpdateScenarioRequest) returns (UpdateScenarioResponse) {
+    option (scope) = "scenarios:write";
+  }
+  rpc DeleteScenario(DeleteScenarioRequest) returns (DeleteScenarioResponse) {
+    option (scope) = "scenarios:write";
+  }
+  // Сценарий с подставленными секретами. Scheduler зовёт его при выдаче задания.
+  rpc ResolveScenario(ResolveScenarioRequest) returns (ResolveScenarioResponse) {
+    option (scope) = "internal";
+  }
+}
+
+// Секреты проекта. API не отдаёт значение обратно, но его видят тест и машина,
+// на которой он запущен. Модуль control.
+service SecretService {
+  // Создаёт секрет или заменяет значение.
+  rpc PutSecret(PutSecretRequest) returns (PutSecretResponse) {
+    option (scope) = "secrets:write";
+  }
+  rpc ListSecrets(ListSecretsRequest) returns (ListSecretsResponse) {
+    option (scope) = "secrets:read";
+  }
+  rpc DeleteSecret(DeleteSecretRequest) returns (DeleteSecretResponse) {
+    option (scope) = "secrets:write";
+  }
+}
+
+message Project {
+  string id = 1;
+  string name = 2;
+  string description = 3;
+  google.protobuf.Timestamp created_at = 4;
+}
+
+message CreateProjectRequest {
+  string name = 1;
+  string description = 2;
+}
+message CreateProjectResponse {
+  Project project = 1;
+}
+message GetProjectRequest {
+  string id = 1;
+}
+message GetProjectResponse {
+  Project project = 1;
+}
+message ListProjectsRequest {}
+message ListProjectsResponse {
+  repeated Project projects = 1;
+}
+message UpdateProjectRequest {
+  string id = 1;
+  string name = 2;
+  string description = 3;
+}
+message UpdateProjectResponse {
+  Project project = 1;
+}
+message DeleteProjectRequest {
+  string id = 1;
+}
+message DeleteProjectResponse {}
+
+// Ноль в любом поле значит «по умолчанию».
+message Limits {
+  // Тысячные доли ядра: 500 это половина ядра.
+  int32 cpu_millis = 1;
+  int32 memory_mb = 2;
+  int32 pids = 3;
+}
+
+message ScenarioSpec {
+  string image = 1;
+  // Пусто, если хватает команды из образа.
+  repeated string command = 2;
+  // В значении можно сослаться на секрет проекта: ${secret:SHOP_PASSWORD}.
+  map<string, string> env = 3;
+  Limits limits = 4;
+  // Предел на весь запуск, считая от старта контейнера.
+  google.protobuf.Duration timeout = 5;
+  // Сколько контейнер может молчать, прежде чем агент сочтёт его зависшим.
+  // По умолчанию 60 секунд, но не больше timeout.
+  google.protobuf.Duration silence_timeout = 6;
+}
+
+message Scenario {
+  string id = 1;
+  string project_id = 2;
+  string name = 3;
+  ScenarioSpec spec = 4;
+  google.protobuf.Timestamp created_at = 5;
+}
+
+message CreateScenarioRequest {
+  string project_id = 1;
+  string name = 2;
+  ScenarioSpec spec = 3;
+}
+message CreateScenarioResponse {
+  Scenario scenario = 1;
+}
+message GetScenarioRequest {
+  string id = 1;
+}
+message GetScenarioResponse {
+  Scenario scenario = 1;
+}
+message ListScenariosRequest {
+  string project_id = 1;
+}
+message ListScenariosResponse {
+  repeated Scenario scenarios = 1;
+}
+message UpdateScenarioRequest {
+  string id = 1;
+  string name = 2;
+  // Заменяет описание целиком.
+  ScenarioSpec spec = 3;
+}
+message UpdateScenarioResponse {
+  Scenario scenario = 1;
+}
+message DeleteScenarioRequest {
+  string id = 1;
+}
+message DeleteScenarioResponse {}
+
+message ResolveScenarioRequest {
+  string id = 1;
+}
+message ResolveScenarioResponse {
+  // Ссылки на секреты в spec.env уже заменены значениями. В логи не писать.
+  Scenario scenario = 1;
+}
+
+message Secret {
+  string name = 1;
+  google.protobuf.Timestamp updated_at = 2;
+}
+message PutSecretRequest {
+  string project_id = 1;
+  // Заглавные латинские буквы, цифры и подчёркивание.
+  string name = 2;
+  string value = 3;
+}
+message PutSecretResponse {
+  Secret secret = 1;
+}
+message ListSecretsRequest {
+  string project_id = 1;
+}
+message ListSecretsResponse {
+  repeated Secret secrets = 1;
+}
+message DeleteSecretRequest {
+  string project_id = 1;
+  string name = 2;
+}
+message DeleteSecretResponse {}

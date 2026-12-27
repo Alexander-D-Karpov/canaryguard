@@ -1,0 +1,119 @@
+syntax = "proto3";
+
+package canaryguard.v1;
+
+import "canaryguard/v1/options.proto";
+import "google/protobuf/timestamp.proto";
+
+// Приём событий от тестов. Модуль telemetry. Тот же метод отдаёт агент внутри
+// своей сети, поэтому тесту всё равно, есть ли сейчас связь с сервером.
+//
+// Хватает одного POST, SDK не обязателен:
+//
+//   curl "$CANARY_TELEMETRY_URL/canaryguard.v1.TelemetryService/Ingest" \
+//     -H "Authorization: Bearer $CANARY_TOKEN" \
+//     -H "Content-Type: application/json" \
+//     -d '{"events":[{"step_pass":{"step":"Логин","duration_ms":184}}]}'
+//
+// Файлы принимает обычный HTTP: PUT /files/<имя> с тем же токеном. Заголовок
+// Idempotency-Key делает повтор безопасным.
+//
+// Ответы на Ingest:
+//   200  принято то, что не перечислено в rejected, и уже лежит на диске
+//   400  запрос не разобран или больше 1 МБ, повторять его в том же виде нельзя
+//   401  токен не подходит или кончился
+//   429  очередь полна, повторить позже
+service TelemetryService {
+  // Запуск сервер узнаёт из токена. Если запрос разобран, плохое событие не
+  // портит остальные.
+  rpc Ingest(IngestRequest) returns (IngestResponse) {
+    option (scope) = "telemetry:write";
+  }
+}
+
+message Event {
+  // Ключ против повторов внутри запуска. Пустой сервер заполнит сам, но тогда
+  // повторная отправка создаст второе событие.
+  string id = 1;
+  // Пустое время сервер заполнит моментом приёма.
+  google.protobuf.Timestamp time = 2;
+  oneof kind {
+    ScenarioStart scenario_start = 10;
+    ScenarioComplete scenario_complete = 11;
+    MilestoneStart milestone_start = 12;
+    MilestoneComplete milestone_complete = 13;
+    StepStart step_start = 14;
+    StepPass step_pass = 15;
+    StepFail step_fail = 16;
+    LogChunk log_chunk = 17;
+    // Тест жив, но сказать пока нечего. Нужен в долгих шагах.
+    Heartbeat heartbeat = 18;
+    // Ставит сам telemetry после загрузки файла. От теста не принимается.
+    FileAttached file_attached = 19;
+  }
+}
+
+message ScenarioStart {
+  string scenario = 1;
+}
+message ScenarioComplete {
+  string scenario = 1;
+}
+message MilestoneStart {
+  string milestone = 1;
+}
+message MilestoneComplete {
+  string milestone = 1;
+}
+message StepStart {
+  string step = 1;
+  string milestone = 2;
+}
+message StepPass {
+  string step = 1;
+  string milestone = 2;
+  int32 duration_ms = 3;
+}
+message StepFail {
+  string step = 1;
+  string milestone = 2;
+  int32 duration_ms = 3;
+  string error = 4;
+}
+
+enum LogLevel {
+  LOG_LEVEL_UNSPECIFIED = 0;
+  LOG_LEVEL_DEBUG = 1;
+  LOG_LEVEL_INFO = 2;
+  LOG_LEVEL_WARN = 3;
+  LOG_LEVEL_ERROR = 4;
+}
+message LogChunk {
+  string text = 1;
+  LogLevel level = 2;
+  string step = 3;
+  string milestone = 4;
+}
+message Heartbeat {}
+message FileAttached {
+  string file_id = 1;
+  string name = 2;
+  string content_type = 3;
+  int32 size = 4;
+  string step = 5;
+  string milestone = 6;
+}
+
+message IngestRequest {
+  // До 500 событий и 1 МБ за раз, что кончится раньше.
+  repeated Event events = 1;
+}
+message IngestResponse {
+  int32 accepted = 1;
+  repeated RejectedEvent rejected = 2;
+}
+message RejectedEvent {
+  // Номер события в запросе, с нуля.
+  int32 index = 1;
+  string reason = 2;
+}

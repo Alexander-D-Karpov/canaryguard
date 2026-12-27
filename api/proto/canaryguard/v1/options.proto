@@ -1,0 +1,13 @@
+syntax = "proto3";
+
+package canaryguard.v1;
+
+import "google/protobuf/descriptor.proto";
+
+extend google.protobuf.MethodOptions {
+  // Право, без которого метод не вызвать. Проверяет common/auth.
+  // "public" открывает метод всем, "internal" оставляет его только сервисам.
+  // Из прав собирается и описание API: внутренние методы в него не попадают.
+  // Сервис не стартует, если у метода нет этой опции.
+  string scope = 50001;
+}

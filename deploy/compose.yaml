@@ -1,0 +1,245 @@
+# make up получает ключ агента после запуска control.
+name: canaryguard
+
+x-service: &service
+  restart: unless-stopped
+  networks: [edge]
+  mem_limit: 256m
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+  healthcheck:
+    test: ["CMD", "/service", "health", "http://127.0.0.1:8080/healthz"]
+    interval: 5s
+    timeout: 4s
+    retries: 12
+    start_period: 20s
+
+x-tokens: &tokens
+  TOKEN_PUBLIC_KEY: ${TOKEN_PUBLIC_KEY:?run make up}
+  SERVICE_TOKEN: ${SERVICE_TOKEN:?run make up}
+  CONTROL_URL: http://control:8080
+  SCHEDULER_URL: http://scheduler:8080
+  PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8090}
+
+x-postgres: &postgres
+  image: postgres:18-alpine
+  restart: unless-stopped
+  networks: [data]
+  mem_limit: 1g
+  shm_size: 256m
+  command: ["postgres", "-c", "shared_buffers=256MB", "-c", "max_wal_size=2GB", "-c", "work_mem=16MB"]
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U postgres -h 127.0.0.1"]
+    interval: 5s
+    timeout: 3s
+    retries: 20
+    start_period: 30s
+
+services:
+  pg-control:
+    <<: *postgres
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make up}
+      ROLES: "control:${CONTROL_DB_PASSWORD} scheduler:${SCHEDULER_DB_PASSWORD} notifier:${NOTIFIER_DB_PASSWORD}"
+    volumes:
+      - pg-control:/var/lib/postgresql
+      - ./postgres/roles.sh:/docker-entrypoint-initdb.d/roles.sh:ro
+
+  pg-telemetry:
+    <<: *postgres
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      ROLES: "history:${HISTORY_DB_PASSWORD}"
+    volumes:
+      - pg-telemetry:/var/lib/postgresql
+      - ./postgres/roles.sh:/docker-entrypoint-initdb.d/roles.sh:ro
+
+  s3:
+    image: chrislusf/seaweedfs:4.59
+    restart: unless-stopped
+    command: ["mini", "-dir=/data", "-webdav=false", "-admin.ui=false", "-s3.port.iceberg=0"]
+    environment:
+      S3_BUCKET: canaryguard
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY}
+    networks: [storage]
+    volumes: ["s3:/data"]
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8333/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 30s
+
+  control:
+    <<: *service
+    image: canaryguard/control:local
+    build: { context: .., dockerfile: deploy/Dockerfile, target: service, args: { SERVICE: control } }
+    networks: [edge, data]
+    depends_on: { pg-control: { condition: service_healthy } }
+    environment:
+      <<: *tokens
+      DATABASE_URL: postgres://control:${CONTROL_DB_PASSWORD}@pg-control:5432/postgres?sslmode=disable
+      TOKEN_PRIVATE_KEY: ${TOKEN_PRIVATE_KEY}
+      SEAL_KEY: ${SEAL_KEY}
+      ADMIN_LOGIN: ${ADMIN_LOGIN}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+
+  scheduler:
+    <<: *service
+    image: canaryguard/scheduler:local
+    build: { context: .., dockerfile: deploy/Dockerfile, target: service, args: { SERVICE: scheduler } }
+    networks: [edge, data]
+    depends_on: { pg-control: { condition: service_healthy } }
+    environment:
+      <<: *tokens
+      DATABASE_URL: postgres://scheduler:${SCHEDULER_DB_PASSWORD}@pg-control:5432/postgres?sslmode=disable
+      TOKEN_PRIVATE_KEY: ${TOKEN_PRIVATE_KEY}
+
+  history:
+    <<: *service
+    image: canaryguard/history:local
+    build: { context: .., dockerfile: deploy/Dockerfile, target: service, args: { SERVICE: history } }
+    networks: [edge, data]
+    depends_on: { pg-telemetry: { condition: service_healthy } }
+    environment:
+      <<: *tokens
+      DATABASE_URL: postgres://history:${HISTORY_DB_PASSWORD}@pg-telemetry:5432/postgres?sslmode=disable
+
+  telemetry:
+    <<: *service
+    image: canaryguard/telemetry:local
+    build: { context: .., dockerfile: deploy/Dockerfile, target: service, args: { SERVICE: telemetry } }
+    networks: [edge, storage]
+    depends_on: { s3: { condition: service_healthy } }
+    volumes: ["telemetry:/data"]
+    environment:
+      <<: *tokens
+      HISTORY_URL: http://history:8080
+      S3_ENDPOINT: http://s3:8333
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+
+  notifier:
+    <<: *service
+    image: canaryguard/notifier:local
+    build: { context: .., dockerfile: deploy/Dockerfile, target: service, args: { SERVICE: notifier } }
+    networks: [edge, data]
+    depends_on: { pg-control: { condition: service_healthy } }
+    environment:
+      <<: *tokens
+      DATABASE_URL: postgres://notifier:${NOTIFIER_DB_PASSWORD}@pg-control:5432/postgres?sslmode=disable
+      SEAL_KEY: ${SEAL_KEY}
+      TELEGRAM_API_URL: ${TELEGRAM_API_URL:-https://api.telegram.org}
+      ALLOW_PRIVATE_TARGETS: ${ALLOW_PRIVATE_TARGETS:-false}
+
+  web:
+    image: canaryguard/web:local
+    build: { context: .., dockerfile: web/Dockerfile }
+    restart: unless-stopped
+    networks: [edge]
+    ports: ["${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8090}:80"]
+    mem_limit: 128m
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  agent:
+    <<: *service
+    image: canaryguard/agent:local
+    build: { context: .., dockerfile: deploy/Dockerfile, target: service, args: { SERVICE: agent } }
+    # Доступ к Docker через сокет даёт агенту права на хосте.
+    user: "0:0"
+    stop_grace_period: 40s
+    networks:
+      edge:
+      runs: { aliases: [agent] }
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - agent:/data
+    environment:
+      SERVER_URL: http://web
+      AGENT_KEY: ${AGENT_KEY:-}
+      AGENT_NAME: ${AGENT_NAME:-cloud-1}
+      AGENT_POOL: ${AGENT_POOL:-cloud}
+      AGENT_SLOTS: ${AGENT_SLOTS:-2}
+      ALLOWED_IMAGES: ${ALLOWED_IMAGES:-canaryguard/*}
+      RUN_NETWORK: ${RUN_NETWORK:-canaryguard-runs}
+    healthcheck:
+      test: ["CMD", "/service", "health", "http://127.0.0.1:4000/healthz"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 20s
+
+  shop:
+    image: canaryguard/shop:local
+    build: { context: ../sdk, dockerfile: shop/Dockerfile }
+    restart: unless-stopped
+    networks: [runs]
+    ports: ["127.0.0.1:${SHOP_PORT:-8091}:8000"]
+    mem_limit: 128m
+
+  # Образы канареек только собираются, запускает их агент.
+  canary-http:
+    image: canaryguard/canary-http:local
+    build: { context: ../sdk, dockerfile: canaries/http/Dockerfile }
+    profiles: [canaries]
+  canary-oom:
+    image: canaryguard/canary-oom:local
+    build: { context: ../sdk, dockerfile: canaries/oom/Dockerfile }
+    profiles: [canaries]
+  canary-hang:
+    image: canaryguard/canary-hang:local
+    build: { context: ../sdk, dockerfile: canaries/hang/Dockerfile }
+    profiles: [canaries]
+  canary-browser:
+    image: canaryguard/canary-browser:local
+    build: { context: ../sdk, dockerfile: canaries/browser/Dockerfile }
+    profiles: [browser]
+
+  tools:
+    image: canaryguard/tools:local
+    build: { context: .., dockerfile: deploy/Dockerfile, target: tools }
+    profiles: [tools]
+    networks: [edge, runs]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      SERVER_URL: http://web
+      SHOP_URL: http://shop:8000
+      COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME:-canaryguard}
+      RUN_NETWORK: ${RUN_NETWORK:-canaryguard-runs}
+      ADMIN_LOGIN: ${ADMIN_LOGIN}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      AGENT_KEY: ${AGENT_KEY:-}
+      AGENT_POOL: ${AGENT_POOL:-cloud}
+      TOKEN_PRIVATE_KEY: ${TOKEN_PRIVATE_KEY}
+
+networks:
+  edge:
+    ipam: { config: [{ subnet: "${NET_PREFIX:-10.213.90}.0/26" }] }
+  data:
+    internal: true
+    ipam: { config: [{ subnet: "${NET_PREFIX:-10.213.90}.64/26" }] }
+  storage:
+    internal: true
+    ipam: { config: [{ subnet: "${NET_PREFIX:-10.213.90}.128/26" }] }
+  runs:
+    name: ${RUN_NETWORK:-canaryguard-runs}
+    ipam: { config: [{ subnet: "${NET_PREFIX:-10.213.90}.192/26" }] }
+
+volumes:
+  pg-control:
+  pg-telemetry:
+  s3:
+  telemetry:
+  agent:

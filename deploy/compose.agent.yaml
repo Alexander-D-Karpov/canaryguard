@@ -1,0 +1,74 @@
+# Запуск с отдельным ключом и адресом платформы из .env.agent.
+name: canaryguard-agent
+
+services:
+  agent:
+    image: canaryguard/agent:local
+    build: { context: .., dockerfile: deploy/Dockerfile, target: service, args: { SERVICE: agent } }
+    restart: unless-stopped
+    user: "0:0"
+    stop_grace_period: 40s
+    networks:
+      default:
+      runs: { aliases: [agent] }
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - agent:/data
+    environment:
+      SERVER_URL: ${SERVER_URL:?write it to .env.agent}
+      AGENT_KEY: ${AGENT_KEY:?write it to .env.agent}
+      AGENT_NAME: ${AGENT_NAME:?write it to .env.agent}
+      AGENT_POOL: ${AGENT_POOL:-fog}
+      AGENT_SLOTS: ${AGENT_SLOTS:-2}
+      ALLOWED_IMAGES: ${ALLOWED_IMAGES:-canaryguard/*}
+      RUN_NETWORK: ${RUN_NETWORK:-canaryguard-runs}
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    healthcheck:
+      test: ["CMD", "/service", "health", "http://127.0.0.1:4000/healthz"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 20s
+    # Эти контейнеры сразу выходят. Они здесь, чтобы образы канареек собрались
+    # вместе с агентом.
+    depends_on:
+      canary-http: { condition: service_completed_successfully }
+      canary-oom: { condition: service_completed_successfully }
+      canary-hang: { condition: service_completed_successfully }
+
+  shop:
+    image: canaryguard/shop:local
+    build: { context: ../sdk, dockerfile: shop/Dockerfile }
+    restart: unless-stopped
+    networks: [runs]
+    ports: ["127.0.0.1:${SHOP_PORT:-8091}:8000"]
+    mem_limit: 128m
+
+  canary-http:
+    image: canaryguard/canary-http:local
+    build: { context: ../sdk, dockerfile: canaries/http/Dockerfile }
+    entrypoint: ["true"]
+    network_mode: none
+  canary-oom:
+    image: canaryguard/canary-oom:local
+    build: { context: ../sdk, dockerfile: canaries/oom/Dockerfile }
+    entrypoint: ["true"]
+    network_mode: none
+  canary-hang:
+    image: canaryguard/canary-hang:local
+    build: { context: ../sdk, dockerfile: canaries/hang/Dockerfile }
+    entrypoint: ["true"]
+    network_mode: none
+
+networks:
+  default:
+    ipam: { config: [{ subnet: "${NET_PREFIX:-10.213.92}.0/26" }] }
+  runs:
+    name: ${RUN_NETWORK:-canaryguard-runs}
+    ipam: { config: [{ subnet: "${NET_PREFIX:-10.213.92}.64/26" }] }
+
+volumes:
+  agent:

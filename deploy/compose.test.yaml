@@ -1,0 +1,27 @@
+name: canaryguard-test
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment: { POSTGRES_PASSWORD: test }
+    command: ["postgres", "-c", "fsync=off", "-c", "max_connections=300"]
+    ports: ["127.0.0.1:5499:5432"]
+    tmpfs: [/var/lib/postgresql]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -h 127.0.0.1"]
+      interval: 1s
+      retries: 60
+  s3:
+    image: chrislusf/seaweedfs:4.59
+    command: ["mini", "-dir=/data", "-webdav=false", "-admin.ui=false", "-s3.port.iceberg=0"]
+    environment: { S3_BUCKET: test, AWS_ACCESS_KEY_ID: test, AWS_SECRET_ACCESS_KEY: testtest }
+    ports: ["127.0.0.1:8333:8333"]
+    tmpfs: [/data]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8333/healthz"]
+      interval: 1s
+      retries: 60
+
+networks:
+  default:
+    ipam: { config: [{ subnet: "${NET_PREFIX:-10.213.93}.0/26" }] }

@@ -1,0 +1,57 @@
+# Файлы ходят обычным HTTP, в proto их нет. openapi30 добавляет эти пути к
+# собранному описанию.
+/files/{name}:
+  put:
+    tags: [Files]
+    operationId: uploadFile
+    summary: Загрузить файл запуска
+    description: |
+      Тело это сам файл: curl -T screen.png. Не больше 20 МБ. Право telemetry:write.
+    security: [{run: []}]
+    parameters:
+      - {name: name, in: path, required: true, schema: {type: string, maxLength: 200}}
+      - {name: step, in: query, schema: {type: string}}
+      - {name: milestone, in: query, schema: {type: string}}
+      - name: Idempotency-Key
+        in: header
+        description: Повтор с тем же ключом и тем же содержимым вернёт прежний ответ.
+        schema: {type: string, maxLength: 64}
+    requestBody:
+      required: true
+      content:
+        application/octet-stream:
+          schema: {type: string, format: binary}
+    responses:
+      "200":
+        description: Файл сохранён
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, url]
+              properties:
+                id: {type: string}
+                url: {type: string, example: /files/PROJECT/RUN/FILE}
+      "401": {description: Токен не подходит или кончился}
+      "409": {description: С этим Idempotency-Key уже загружено другое содержимое}
+      "413": {description: Файл больше 20 МБ или у запуска кончилась квота}
+      "503": {description: "Хранилище недоступно, повторить позже"}
+/files/{project}/{run}/{file}:
+  get:
+    tags: [Files]
+    operationId: downloadFile
+    summary: Скачать файл запуска
+    description: Право runs:read.
+    security: [{key: []}, {session: []}]
+    parameters:
+      - {name: project, in: path, required: true, schema: {type: string}}
+      - {name: run, in: path, required: true, schema: {type: string}}
+      - {name: file, in: path, required: true, schema: {type: string}}
+    responses:
+      "200":
+        description: Содержимое файла
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      "401": {description: Нужен вход или ключ}
+      "404": {description: "Файла нет, он удалён по сроку или проект недоступен"}

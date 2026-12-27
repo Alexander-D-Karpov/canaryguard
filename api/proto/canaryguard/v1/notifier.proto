@@ -1,0 +1,145 @@
+syntax = "proto3";
+
+package canaryguard.v1;
+
+import "canaryguard/v1/options.proto";
+import "google/protobuf/timestamp.proto";
+
+// Куда и когда сообщать о падениях. Считаются только запуски по расписанию.
+// Модуль notifier.
+//
+// Одна тревога это одна отправка с постоянным id. Если ответ получателя
+// потерялся, она уйдёт ещё раз с тем же id: у своего webhook он лежит в
+// заголовке Idempotency-Key, в Telegram и Slack сообщение может повториться.
+service ChannelService {
+  rpc CreateChannel(CreateChannelRequest) returns (CreateChannelResponse) {
+    option (scope) = "channels:write";
+  }
+  rpc ListChannels(ListChannelsRequest) returns (ListChannelsResponse) {
+    option (scope) = "channels:read";
+  }
+  rpc UpdateChannel(UpdateChannelRequest) returns (UpdateChannelResponse) {
+    option (scope) = "channels:write";
+  }
+  rpc DeleteChannel(DeleteChannelRequest) returns (DeleteChannelResponse) {
+    option (scope) = "channels:write";
+  }
+  // Шлёт пробное сообщение сразу и возвращает ответ получателя.
+  rpc TestChannel(TestChannelRequest) returns (TestChannelResponse) {
+    option (scope) = "channels:write";
+  }
+  // Журнал отправок, новые сверху.
+  rpc ListDeliveries(ListDeliveriesRequest) returns (ListDeliveriesResponse) {
+    option (scope) = "channels:read";
+  }
+}
+
+// Поля с секретами в ответах всегда пустые. Пустой секрет в UpdateChannel
+// значит «оставить прежний».
+message Target {
+  oneof kind {
+    Telegram telegram = 1;
+    Slack slack = 2;
+    Webhook webhook = 3;
+  }
+}
+message Telegram {
+  // Секрет.
+  string bot_token = 1;
+  string chat_id = 2;
+}
+message Slack {
+  // Секрет.
+  string webhook_url = 1;
+}
+message Webhook {
+  string url = 1;
+  // Секрет. Им подписываем тело: X-CanaryGuard-Signature: sha256=<hmac>.
+  string signing_key = 2;
+}
+
+message Channel {
+  string id = 1;
+  string project_id = 2;
+  string name = 3;
+  Target target = 4;
+  // После скольких неудач подряд слать тревогу. По умолчанию 1.
+  int32 failure_threshold = 5;
+  bool enabled = 6;
+}
+
+message CreateChannelRequest {
+  string project_id = 1;
+  string name = 2;
+  Target target = 3;
+  int32 failure_threshold = 4;
+}
+message CreateChannelResponse {
+  Channel channel = 1;
+}
+message ListChannelsRequest {
+  string project_id = 1;
+}
+message ListChannelsResponse {
+  repeated Channel channels = 1;
+}
+message UpdateChannelRequest {
+  string id = 1;
+  string name = 2;
+  Target target = 3;
+  int32 failure_threshold = 4;
+  bool enabled = 5;
+}
+message UpdateChannelResponse {
+  Channel channel = 1;
+}
+message DeleteChannelRequest {
+  string id = 1;
+}
+message DeleteChannelResponse {}
+
+message TestChannelRequest {
+  string id = 1;
+}
+message TestChannelResponse {
+  bool ok = 1;
+  // Код ответа или текст ошибки.
+  string detail = 2;
+}
+
+enum DeliveryStatus {
+  DELIVERY_STATUS_UNSPECIFIED = 0;
+  // Ждёт первой или следующей попытки.
+  DELIVERY_STATUS_PENDING = 1;
+  DELIVERY_STATUS_SENT = 2;
+  // Попытки кончились.
+  DELIVERY_STATUS_FAILED = 3;
+}
+enum AlertKind {
+  ALERT_KIND_UNSPECIFIED = 0;
+  ALERT_KIND_FAILURE = 1;
+  ALERT_KIND_RECOVERY = 2;
+}
+message Delivery {
+  string id = 1;
+  string channel_id = 2;
+  string run_id = 3;
+  AlertKind kind = 4;
+  DeliveryStatus status = 5;
+  int32 attempts = 6;
+  string last_error = 7;
+  google.protobuf.Timestamp created_at = 8;
+  google.protobuf.Timestamp next_attempt_at = 9;
+  string scenario_id = 10;
+  string scenario_name = 11;
+}
+message ListDeliveriesRequest {
+  string project_id = 1;
+  // По умолчанию 50, не больше 200.
+  int32 page_size = 2;
+  string page_token = 3;
+}
+message ListDeliveriesResponse {
+  repeated Delivery deliveries = 1;
+  string next_page_token = 2;
+}
