@@ -6,8 +6,13 @@ root=/var/www/canaryguard-acme
 full=nginx/host.conf
 site=/etc/nginx/sites-enabled/$domain
 alternative=/etc/nginx/conf.d/$domain.conf
+mode=${1:-direct}
 
 fail() { echo "$*" >&2; exit 1; }
+case "$mode" in
+    direct|--wildcard) ;;
+    *) fail "Usage: sh deploy/https.sh [--wildcard]" ;;
+esac
 check_nginx() {
     result=$(sudo nginx -t 2>&1) || { echo "$result" >&2; return 1; }
     if echo "$result" | grep -F 'conflicting server name' | grep -Fq "$domain"; then
@@ -49,6 +54,7 @@ fi
 
 # Первый блок обслуживает проверку домена и не требует сертификата.
 http=$(mktemp)
+generated=
 sed -n '1,/^}/p' "$full" >"$http"
 previous=
 created=no
@@ -65,11 +71,24 @@ cleanup() {
         fi
     fi
     rm -f -- "$http"
+    if [ -n "$generated" ]; then rm -f -- "$generated"; fi
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 check_nginx || exit 1
+if [ "$mode" = --wildcard ]; then
+    # Когда DNS ведёт на внешний прокси, HTTP-01 не попадает на этот сервер.
+    for cert in /etc/nginx/ssl/akarpov-wildcard /etc/letsencrypt/live/akarpov-wildcard; do
+        if sudo test -s "$cert/fullchain.pem" && sudo test -s "$cert/privkey.pem"; then
+            generated=$(mktemp)
+            sed "s|/etc/letsencrypt/live/$domain/|$cert/|g" "$full" >"$generated"
+            full=$generated
+            break
+        fi
+    done
+    [ -n "$generated" ] || fail "No existing wildcard certificate found on the origin"
+fi
 if [ -e "$site" ] || [ -L "$site" ]; then
     if cmp -s "$full" "$site"; then
         previous=full
@@ -86,7 +105,7 @@ else
 fi
 
 wait_for check_http || fail "nginx did not load the HTTP site"
-if ! sudo test -s "/etc/letsencrypt/live/$domain/fullchain.pem"; then
+if [ "$mode" = direct ] && ! sudo test -s "/etc/letsencrypt/live/$domain/fullchain.pem"; then
     sudo mkdir -p "$root"
     sudo certbot certonly --webroot -w "$root" --cert-name "$domain" -d "$domain"
 fi
