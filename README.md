@@ -6,17 +6,17 @@ CanaryGuard запускает проверки веб-сервисов в Docke
 
 ## Локальный запуск
 
-Нужны Git, make, Docker с Compose и Buildx, 4 ГБ памяти и свободные порты `8090` и `8091`.
+Нужны Git, make, Docker с Compose, 4 ГБ памяти и свободные порты `8090` и `8091`.
 
 ```bash
-git clone --branch v1.0.0 --depth 1 https://github.com/Alexander-D-Karpov/canaryguard.git
+git clone https://github.com/Alexander-D-Karpov/canaryguard.git
 cd canaryguard
 make up
 make demo
 make smoke
 ```
 
-Войдите на [localhost:8090](http://localhost:8090/) под именем `admin`. Чтобы посмотреть пароль, выполните `grep '^ADMIN_PASSWORD=' .env`.
+Откройте [localhost:8090](http://localhost:8090/). Логин — `admin`. Пароль покажет `grep '^ADMIN_PASSWORD=' .env`.
 
 Сценарий **Demo → Checkout** раз в минуту проверяет покупку в тестовом магазине. Успешный запуск получает статус **Passed** и сохраняет чек `receipt.json` со значением `paid` в поле `status`.
 
@@ -38,4 +38,4 @@ make smoke
 
 [Подключите агента через Compose](deploy/README.md#агент-на-другой-машине) и укажите его пул в расписании сценария.
 
-[Архитектура](docs/architecture.md) · [API](docs/api.md) · [Python SDK](https://github.com/Alexander-D-Karpov/canaryguard/blob/v1.0.0/sdk/python/README.md) · [Checkout](docs/demo.md) · [Развёртывание](docs/deploy.md)
+[Архитектура](docs/architecture.md) · [API](docs/api.md) · [Python SDK](sdk/python/README.md) · [Checkout](docs/demo.md) · [Развёртывание](docs/deploy.md)
