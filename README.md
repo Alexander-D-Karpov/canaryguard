@@ -1,8 +1,12 @@
-# CanaryGuard
+# <img src="web/public/favicon.svg" width="36" height="36" align="top" alt=""> CanaryGuard
 
 CanaryGuard запускает проверки веб-сервисов в Docker по cron или вручную. Шаги и логи видны в реальном времени. Уведомления о сбоях и восстановлении приходят в Telegram, Slack или через webhook.
 
-[Веб-интерфейс](https://canary.akarpov.ru/) · [Swagger UI](https://canary.akarpov.ru/docs/) · [Go-модули](https://go.akarpov.ru/canaryguard)
+[Запуск](#локальный-запуск) · [Веб-интерфейс](https://canary.akarpov.ru/) · [Swagger UI](https://canary.akarpov.ru/docs/) · [Go-модули](https://go.akarpov.ru/canaryguard)
+
+![Checkout за час. График времени ответа и результаты каждого шага от входа в магазин до получения чека.](docs/img/scenario.png)
+
+В строке **Pay** красным отмечены 12 неудачных попыток оплаты. [Как воспроизвести сбой](docs/demo.md#сбой-оплаты-и-восстановление)
 
 ## Локальный запуск
 
