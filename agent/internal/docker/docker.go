@@ -179,6 +179,31 @@ func (e *Engine) Stop(ctx context.Context, id string, grace time.Duration) error
 }
 
 func (e *Engine) Inspect(ctx context.Context, id string) (Exit, error) {
+	exit, err := e.inspectOnce(ctx, id)
+	if err != nil || exit.OOM || exit.Code != 128+9 {
+		return exit, err
+	}
+
+	// Docker может записать событие OOM уже после выхода процесса.
+	// Сам по себе SIGKILL не отличает нехватку памяти от внешней остановки.
+	confirm, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	for delay := 25 * time.Millisecond; delay <= 400*time.Millisecond; delay *= 2 {
+		if backoff.Sleep(confirm, delay) != nil {
+			break
+		}
+		next, err := e.inspectOnce(confirm, id)
+		if err != nil || next.Code != exit.Code {
+			break
+		}
+		if next.OOM {
+			return next, nil
+		}
+	}
+	return exit, nil
+}
+
+func (e *Engine) inspectOnce(ctx context.Context, id string) (Exit, error) {
 	got, err := e.api.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	if err != nil {
 		return Exit{}, err

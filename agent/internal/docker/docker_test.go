@@ -3,11 +3,17 @@ package docker
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/moby/moby/client"
 
 	"go.akarpov.ru/canaryguard/common/id"
 )
@@ -81,9 +87,41 @@ func TestExitCodeAndOutput(t *testing.T) {
 
 func TestMemoryLimit(t *testing.T) {
 	e := engine(t)
-	got := e.execute(t, Spec{Command: []string{"sh", "-c", "x=aaaaaaaaaaaaaaaa; while true; do x=$x$x; done"}, MemoryMB: 32})
-	if got.Code == 0 || !got.OOM {
+	// Растём до 64 МиБ постепенно, чтобы среда выполнения успела начать наблюдение за cgroup.
+	const fill = "x=aaaaaaaaaaaaaaaa; for i in $(seq 1 22); do x=$x$x; sleep 0.03; done"
+	got := e.execute(t, Spec{Command: []string{"sh", "-c", fill}, MemoryMB: 32})
+	if got.Code != 137 || !got.OOM {
 		t.Fatalf("%+v", got.Exit)
+	}
+}
+
+func TestKilledWithoutOOM(t *testing.T) {
+	got := engine(t).execute(t, Spec{Command: []string{"sh", "-c", "kill -9 $$"}})
+	if got.Code != 137 || got.OOM {
+		t.Fatalf("%+v", got.Exit)
+	}
+}
+
+func TestInspectDelayedOOM(t *testing.T) {
+	var reads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/containers/test/json") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"State":{"ExitCode":137,"OOMKilled":%t}}`, reads.Add(1) >= 3)
+	}))
+	defer server.Close()
+	api, err := client.New(client.WithHost("tcp://"+server.Listener.Addr().String()), client.WithAPIVersion("1.51"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer api.Close()
+	e := &Engine{api: api}
+	exit, err := e.Inspect(t.Context(), "test")
+	if err != nil || exit.Code != 137 || !exit.OOM || reads.Load() != 3 {
+		t.Fatalf("exit %+v, err %v, inspections %d", exit, err, reads.Load())
 	}
 }
 
