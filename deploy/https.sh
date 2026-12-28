@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")"
 domain=canary.akarpov.ru
 root=/var/www/canaryguard-acme
-full=nginx/host.conf
+template=nginx/host.conf
 site=/etc/nginx/sites-enabled/$domain
 alternative=/etc/nginx/conf.d/$domain.conf
 mode=${1:-direct}
@@ -13,6 +13,23 @@ case "$mode" in
     direct|--wildcard) ;;
     *) fail "Usage: sh deploy/https.sh [--wildcard]" ;;
 esac
+port=${WEB_PORT:-}
+if [ -z "$port" ] && [ -f ../.env ]; then
+    port=$(sed -n 's/^WEB_PORT=//p' ../.env | tail -n 1)
+fi
+port=${port:-8090}
+case "$port" in
+    *[!0-9]*|0*|??????*) fail "Invalid WEB_PORT" ;;
+esac
+[ "$port" -le 65535 ] || fail "Invalid WEB_PORT"
+upstream=127.0.0.1:$port
+
+# Пока nginx перечитывает конфигурацию, другой сайт может ответить двоичными данными.
+healthy() {
+    curl -fsS --noproxy '*' --max-time 10 "$@" >"$response" &&
+        printf 'ok\n' | cmp -s - "$response"
+}
+
 check_nginx() {
     result=$(sudo nginx -t 2>&1) || { echo "$result" >&2; return 1; }
     if echo "$result" | grep -F 'conflicting server name' | grep -Fq "$domain"; then
@@ -28,8 +45,7 @@ check_http() {
 }
 
 check_https() {
-    [ "$(curl -fsS --noproxy '*' --max-time 10 --resolve "$domain:443:127.0.0.1" \
-        "https://$domain/healthz")" = ok ]
+    healthy --resolve "$domain:443:127.0.0.1" "https://$domain/healthz"
 }
 
 # После reload старые обработчики могут ещё отвечать на запросы.
@@ -42,10 +58,14 @@ wait_for() {
     done
 }
 
-[ "$(curl -fsS --noproxy '*' --max-time 5 http://127.0.0.1:8090/healthz)" = ok ] ||
-    fail "Start CanaryGuard on 127.0.0.1:8090 first"
-curl -fsS --noproxy '*' --max-time 5 http://127.0.0.1:8090/ | grep -Fq '<title>CanaryGuard</title>' ||
-    fail "Expected CanaryGuard on 127.0.0.1:8090"
+work=$(mktemp -d)
+http=$work/http
+full=$work/full
+response=$work/response
+trap 'rm -f -- "$http" "$full" "$response"; rmdir "$work"' EXIT
+healthy "http://$upstream/healthz" || fail "Start CanaryGuard on $upstream first"
+curl -fsS --noproxy '*' --max-time 5 "http://$upstream/" | grep -Fq '<title>CanaryGuard</title>' ||
+    fail "Expected CanaryGuard on $upstream"
 if [ -e "$alternative" ] || [ -L "$alternative" ] || [ ! -d /etc/nginx/sites-enabled ]; then
     [ ! -e "$site" ] && [ ! -L "$site" ] || fail "Two nginx sites found for $domain"
     [ -d /etc/nginx/conf.d ] || fail "No nginx site directory found"
@@ -53,9 +73,7 @@ if [ -e "$alternative" ] || [ -L "$alternative" ] || [ ! -d /etc/nginx/sites-ena
 fi
 
 # Первый блок обслуживает проверку домена и не требует сертификата.
-http=$(mktemp)
-generated=
-sed -n '1,/^}/p' "$full" >"$http"
+sed -n '1,/^}/p' "$template" >"$http"
 previous=
 created=no
 finished=no
@@ -70,25 +88,26 @@ cleanup() {
             check_nginx && sudo systemctl reload nginx
         fi
     fi
-    rm -f -- "$http"
-    if [ -n "$generated" ]; then rm -f -- "$generated"; fi
+    rm -f -- "$http" "$full" "$response"
+    rmdir "$work"
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 check_nginx || exit 1
+cert_dir=/etc/letsencrypt/live/$domain
 if [ "$mode" = --wildcard ]; then
     # Когда DNS ведёт на внешний прокси, HTTP-01 не попадает на этот сервер.
     for cert in /etc/nginx/ssl/akarpov-wildcard /etc/letsencrypt/live/akarpov-wildcard; do
         if sudo test -s "$cert/fullchain.pem" && sudo test -s "$cert/privkey.pem"; then
-            generated=$(mktemp)
-            sed "s|/etc/letsencrypt/live/$domain/|$cert/|g" "$full" >"$generated"
-            full=$generated
+            cert_dir=$cert
             break
         fi
     done
-    [ -n "$generated" ] || fail "No existing wildcard certificate found on the origin"
+    [ "$cert_dir" != "/etc/letsencrypt/live/$domain" ] || fail "No existing wildcard certificate found on the origin"
 fi
+sed -e "s|/etc/letsencrypt/live/$domain/|$cert_dir/|g" \
+    -e "s|127[.]0[.]0[.]1:8090;|$upstream;|g" "$template" >"$full"
 if [ -e "$site" ] || [ -L "$site" ]; then
     if cmp -s "$full" "$site"; then
         previous=full
