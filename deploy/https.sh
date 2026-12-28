@@ -126,7 +126,8 @@ fi
 wait_for check_http || fail "nginx did not load the HTTP site"
 if [ "$mode" = direct ] && ! sudo test -s "/etc/letsencrypt/live/$domain/fullchain.pem"; then
     sudo mkdir -p "$root"
-    sudo certbot certonly --webroot -w "$root" --cert-name "$domain" -d "$domain"
+    sudo certbot certonly --webroot -w "$root" --cert-name "$domain" -d "$domain" \
+        --deploy-hook 'nginx -t -q && systemctl reload nginx'
 fi
 if [ "$previous" != full ]; then
     sudo install -m 0644 "$full" "$site"
