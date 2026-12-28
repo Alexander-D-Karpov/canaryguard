@@ -13,15 +13,15 @@ import (
 	"github.com/caarlos0/env/v11"
 	"golang.org/x/sync/errgroup"
 
+	"go.akarpov.ru/canaryguard/agent/internal/docker"
+	"go.akarpov.ru/canaryguard/agent/internal/outbox"
+	"go.akarpov.ru/canaryguard/agent/internal/relay"
+	"go.akarpov.ru/canaryguard/agent/internal/runner"
+	"go.akarpov.ru/canaryguard/agent/internal/worker"
 	"go.akarpov.ru/canaryguard/api/gen/go/canaryguard/v1/canaryguardv1connect"
 	"go.akarpov.ru/canaryguard/common/app"
 	"go.akarpov.ru/canaryguard/common/rpc"
 	"go.akarpov.ru/canaryguard/common/valid"
-	"go.truskovsky.ru/canaryguard/agent/internal/docker"
-	"go.truskovsky.ru/canaryguard/agent/internal/outbox"
-	"go.truskovsky.ru/canaryguard/agent/internal/relay"
-	"go.truskovsky.ru/canaryguard/agent/internal/runner"
-	"go.truskovsky.ru/canaryguard/agent/internal/worker"
 )
 
 const drainLimit = 10 * time.Second

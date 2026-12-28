@@ -15,13 +15,13 @@ import (
 
 	"connectrpc.com/connect/v2"
 
+	"go.akarpov.ru/canaryguard/agent/internal/outbox"
 	v1 "go.akarpov.ru/canaryguard/api/gen/go/canaryguard/v1"
 	"go.akarpov.ru/canaryguard/api/gen/go/canaryguard/v1/canaryguardv1connect"
 	"go.akarpov.ru/canaryguard/common/auth"
 	"go.akarpov.ru/canaryguard/common/errs"
 	"go.akarpov.ru/canaryguard/common/id"
 	"go.akarpov.ru/canaryguard/common/rpc/rpctest"
-	"go.truskovsky.ru/canaryguard/agent/internal/outbox"
 )
 
 type platform struct {

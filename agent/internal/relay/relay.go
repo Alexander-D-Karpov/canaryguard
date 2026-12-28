@@ -12,6 +12,7 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 
+	"go.akarpov.ru/canaryguard/agent/internal/outbox"
 	v1 "go.akarpov.ru/canaryguard/api/gen/go/canaryguard/v1"
 	"go.akarpov.ru/canaryguard/api/gen/go/canaryguard/v1/canaryguardv1connect"
 	"go.akarpov.ru/canaryguard/common/app"
@@ -19,7 +20,6 @@ import (
 	"go.akarpov.ru/canaryguard/common/errs"
 	"go.akarpov.ru/canaryguard/common/events"
 	"go.akarpov.ru/canaryguard/common/rpc"
-	"go.truskovsky.ru/canaryguard/agent/internal/outbox"
 )
 
 const readLimit = 1 << 20

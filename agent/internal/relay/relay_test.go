@@ -11,13 +11,13 @@ import (
 
 	"connectrpc.com/connect/v2"
 
+	"go.akarpov.ru/canaryguard/agent/internal/outbox"
+	"go.akarpov.ru/canaryguard/agent/internal/relay"
 	v1 "go.akarpov.ru/canaryguard/api/gen/go/canaryguard/v1"
 	"go.akarpov.ru/canaryguard/api/gen/go/canaryguard/v1/canaryguardv1connect"
 	"go.akarpov.ru/canaryguard/common/id"
 	"go.akarpov.ru/canaryguard/common/rpc"
 	"go.akarpov.ru/canaryguard/common/rpc/rpctest"
-	"go.truskovsky.ru/canaryguard/agent/internal/outbox"
-	"go.truskovsky.ru/canaryguard/agent/internal/relay"
 )
 
 type fixture struct {

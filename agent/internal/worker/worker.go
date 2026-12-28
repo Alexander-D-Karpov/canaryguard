@@ -9,10 +9,10 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"go.akarpov.ru/canaryguard/agent/internal/docker"
 	v1 "go.akarpov.ru/canaryguard/api/gen/go/canaryguard/v1"
 	"go.akarpov.ru/canaryguard/api/gen/go/canaryguard/v1/canaryguardv1connect"
 	"go.akarpov.ru/canaryguard/common/backoff"
-	"go.truskovsky.ru/canaryguard/agent/internal/docker"
 )
 
 const (

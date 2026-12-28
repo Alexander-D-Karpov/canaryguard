@@ -13,9 +13,9 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"go.akarpov.ru/canaryguard/agent/internal/docker"
+	"go.akarpov.ru/canaryguard/agent/internal/relay"
 	v1 "go.akarpov.ru/canaryguard/api/gen/go/canaryguard/v1"
-	"go.truskovsky.ru/canaryguard/agent/internal/docker"
-	"go.truskovsky.ru/canaryguard/agent/internal/relay"
 )
 
 const (

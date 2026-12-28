@@ -1,4 +1,4 @@
-module go.truskovsky.ru/canaryguard/agent
+module go.akarpov.ru/canaryguard/agent
 
 go 1.27.0
 
