@@ -53,13 +53,27 @@ func scheduledRun(ctx context.Context, s *suite) error {
 	}); err != nil {
 		return fmt.Errorf("%w, the run is %v (%s)", err, run.GetStatus(), run.GetReason())
 	}
+	if err := s.WatchCheckout(ctx, run.GetId()); err != nil {
+		return err
+	}
 	steps, err := s.History.ListSteps(ctx, &v1.ListStepsRequest{RunId: run.GetId()})
-	if err != nil || len(steps.GetSteps()) != 7 || steps.GetSteps()[5].GetName() != "Pay" {
-		return fmt.Errorf("steps %v, %w", steps.GetSteps(), err)
+	if err != nil {
+		return err
+	}
+	if len(steps.GetSteps()) != 7 || steps.GetSteps()[5].GetName() != "Pay" {
+		return fmt.Errorf("want 7 steps with Pay sixth, got %v", steps.GetSteps())
+	}
+	for _, step := range steps.GetSteps() {
+		if step.GetStatus() != v1.StepStatus_STEP_STATUS_PASSED {
+			return fmt.Errorf("step %q got %v, want PASSED", step.GetName(), step.GetStatus())
+		}
 	}
 	logs, err := s.History.ListLogs(ctx, &v1.ListLogsRequest{RunId: run.GetId()})
-	if err != nil || len(logs.GetLines()) < 8 {
-		return fmt.Errorf("%d log lines, %w", len(logs.GetLines()), err)
+	if err != nil {
+		return err
+	}
+	if len(logs.GetLines()) < 8 {
+		return fmt.Errorf("%d log lines, want at least 8", len(logs.GetLines()))
 	}
 	return eventually(ctx, "receipt.json can be downloaded", func() (bool, error) {
 		text, err := s.download(ctx, run.GetId(), "receipt.json")

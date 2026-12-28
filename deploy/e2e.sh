@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 export COMPOSE_PROJECT_NAME=canaryguard-e2e RUN_NETWORK=canaryguard-e2e-runs NET_PREFIX=10.213.91
 export WEB_PORT="${WEB_PORT:-18090}" SHOP_PORT="${SHOP_PORT:-18091}" AGENT_SLOTS=8 ALLOW_PRIVATE_TARGETS=true
-export ENV_FILE=.env.e2e COMPOSE_PROGRESS=quiet
+export ENV_FILE=.env.e2e COMPOSE_PROGRESS=quiet CG_IMAGE_TAG=e2e
 compose() { docker compose --env-file "$ENV_FILE" -f deploy/compose.yaml "$@"; }
 finish() {
     code=$?

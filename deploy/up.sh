@@ -13,10 +13,14 @@ if [ -z "${DOCKER_BUILDKIT:-}" ] && ! docker buildx version >/dev/null 2>&1; the
 fi
 
 echo "Building images, the first time takes a few minutes"
-docker build -q -t canaryguard/tools:local --target tools -f deploy/Dockerfile . >/dev/null
+tools_image="canaryguard/tools:${CG_IMAGE_TAG:-local}"
+if [ -f "$ENV_FILE" ]; then
+    tools_image=$(compose config --images tools)
+fi
+docker build -q -t "$tools_image" --target tools -f deploy/Dockerfile . >/dev/null
 
 if [ ! -f "$ENV_FILE" ]; then
-    (umask 077 && docker run --rm canaryguard/tools:local cg-keys >"$ENV_FILE.new" && mv "$ENV_FILE.new" "$ENV_FILE")
+    (umask 077 && docker run --rm "$tools_image" cg-keys >"$ENV_FILE.new" && mv "$ENV_FILE.new" "$ENV_FILE")
     echo "Wrote new keys and passwords to $ENV_FILE"
 fi
 

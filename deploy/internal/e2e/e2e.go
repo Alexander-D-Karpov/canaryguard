@@ -142,7 +142,7 @@ func (s *suite) scene(ctx context.Context, name string, sp spec) (*scene, error)
 		sp.pool = s.Pool
 	}
 	made, err := s.Scenarios.CreateScenario(ctx, &v1.CreateScenarioRequest{ProjectId: out.project, Name: name, Spec: &v1.ScenarioSpec{
-		Image: "canaryguard/" + sp.image + ":local", Env: sp.env,
+		Image: stand.Image(sp.image), Env: sp.env,
 		Limits:  &v1.Limits{CpuMillis: 1000, MemoryMb: sp.memory, Pids: 32},
 		Timeout: durationpb.New(sp.timeout), SilenceTimeout: durationpb.New(sp.silence),
 	}})

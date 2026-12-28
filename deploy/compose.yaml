@@ -81,7 +81,7 @@ services:
 
   control:
     <<: *service
-    image: canaryguard/control:local
+    image: canaryguard/control:${CG_IMAGE_TAG:-local}
     build: { context: .., dockerfile: deploy/Dockerfile, target: service, args: { SERVICE: control } }
     networks: [edge, data]
     depends_on: { pg-control: { condition: service_healthy } }
@@ -95,7 +95,7 @@ services:
 
   scheduler:
     <<: *service
-    image: canaryguard/scheduler:local
+    image: canaryguard/scheduler:${CG_IMAGE_TAG:-local}
     build: { context: .., dockerfile: deploy/Dockerfile, target: service, args: { SERVICE: scheduler } }
     networks: [edge, data]
     depends_on: { pg-control: { condition: service_healthy } }
@@ -106,7 +106,7 @@ services:
 
   history:
     <<: *service
-    image: canaryguard/history:local
+    image: canaryguard/history:${CG_IMAGE_TAG:-local}
     build: { context: .., dockerfile: deploy/Dockerfile, target: service, args: { SERVICE: history } }
     networks: [edge, data]
     depends_on: { pg-telemetry: { condition: service_healthy } }
@@ -116,7 +116,7 @@ services:
 
   telemetry:
     <<: *service
-    image: canaryguard/telemetry:local
+    image: canaryguard/telemetry:${CG_IMAGE_TAG:-local}
     build: { context: .., dockerfile: deploy/Dockerfile, target: service, args: { SERVICE: telemetry } }
     networks: [edge, storage]
     depends_on: { s3: { condition: service_healthy } }
@@ -130,7 +130,7 @@ services:
 
   notifier:
     <<: *service
-    image: canaryguard/notifier:local
+    image: canaryguard/notifier:${CG_IMAGE_TAG:-local}
     build: { context: .., dockerfile: deploy/Dockerfile, target: service, args: { SERVICE: notifier } }
     networks: [edge, data]
     depends_on: { pg-control: { condition: service_healthy } }
@@ -142,7 +142,7 @@ services:
       ALLOW_PRIVATE_TARGETS: ${ALLOW_PRIVATE_TARGETS:-false}
 
   web:
-    image: canaryguard/web:local
+    image: canaryguard/web:${CG_IMAGE_TAG:-local}
     build: { context: .., dockerfile: web/Dockerfile }
     restart: unless-stopped
     networks: [edge]
@@ -154,7 +154,7 @@ services:
 
   agent:
     <<: *service
-    image: canaryguard/agent:local
+    image: canaryguard/agent:${CG_IMAGE_TAG:-local}
     build: { context: .., dockerfile: deploy/Dockerfile, target: service, args: { SERVICE: agent } }
     # Доступ к Docker через сокет даёт агенту права на хосте.
     user: "0:0"
@@ -181,7 +181,7 @@ services:
       start_period: 20s
 
   shop:
-    image: canaryguard/shop:local
+    image: canaryguard/shop:${CG_IMAGE_TAG:-local}
     build: { context: ../sdk, dockerfile: shop/Dockerfile }
     restart: unless-stopped
     networks: [runs]
@@ -190,24 +190,24 @@ services:
 
   # Образы канареек только собираются, запускает их агент.
   canary-http:
-    image: canaryguard/canary-http:local
+    image: canaryguard/canary-http:${CG_IMAGE_TAG:-local}
     build: { context: ../sdk, dockerfile: canaries/http/Dockerfile }
     profiles: [canaries]
   canary-oom:
-    image: canaryguard/canary-oom:local
+    image: canaryguard/canary-oom:${CG_IMAGE_TAG:-local}
     build: { context: ../sdk, dockerfile: canaries/oom/Dockerfile }
     profiles: [canaries]
   canary-hang:
-    image: canaryguard/canary-hang:local
+    image: canaryguard/canary-hang:${CG_IMAGE_TAG:-local}
     build: { context: ../sdk, dockerfile: canaries/hang/Dockerfile }
     profiles: [canaries]
   canary-browser:
-    image: canaryguard/canary-browser:local
+    image: canaryguard/canary-browser:${CG_IMAGE_TAG:-local}
     build: { context: ../sdk, dockerfile: canaries/browser/Dockerfile }
     profiles: [browser]
 
   tools:
-    image: canaryguard/tools:local
+    image: canaryguard/tools:${CG_IMAGE_TAG:-local}
     build: { context: .., dockerfile: deploy/Dockerfile, target: tools }
     profiles: [tools]
     networks: [edge, runs]
@@ -217,6 +217,7 @@ services:
       SERVER_URL: http://web
       SHOP_URL: http://shop:8000
       COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME:-canaryguard}
+      CG_IMAGE_TAG: ${CG_IMAGE_TAG:-local}
       RUN_NETWORK: ${RUN_NETWORK:-canaryguard-runs}
       ADMIN_LOGIN: ${ADMIN_LOGIN}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}

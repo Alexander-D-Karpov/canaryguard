@@ -3,6 +3,7 @@ package stand
 import (
 	"context"
 	"fmt"
+	"os"
 	"time"
 
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -26,6 +27,15 @@ const (
 	secret   = "SHOP_PASSWORD"
 	password = "demo-password"
 )
+
+// Image выбирает тот же тег, с которым Compose собрал образ для этого стенда.
+func Image(name string) string {
+	tag := os.Getenv("CG_IMAGE_TAG")
+	if tag == "" {
+		tag = "local"
+	}
+	return "canaryguard/" + name + ":" + tag
+}
 
 func samples(browser bool) []sample {
 	shop := func(more map[string]string) map[string]string {
@@ -99,7 +109,7 @@ func Demo(ctx context.Context, c *Client, pool string, browser bool, say func(st
 
 func (s sample) spec() *v1.ScenarioSpec {
 	return &v1.ScenarioSpec{
-		Image: "canaryguard/" + s.image + ":local", Env: s.env,
+		Image: Image(s.image), Env: s.env,
 		Limits:  &v1.Limits{CpuMillis: 1000, MemoryMb: s.memory, Pids: s.pids},
 		Timeout: durationpb.New(s.timeout), SilenceTimeout: durationpb.New(s.silence),
 	}

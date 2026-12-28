@@ -4,7 +4,7 @@ TOOLS     = $(COMPOSE) run --rm --no-deps -T tools
 
 GO_MODULES := api common control scheduler telemetry history notifier agent load deploy
 MODULE     ?= $(GO_MODULES)
-WEB_TEST_WORKERS ?= 2
+WEB_TEST_WORKERS ?= 1
 TEST_ENV   := TEST_DATABASE_URL="postgres://postgres:test@localhost:5499/postgres?sslmode=disable" TEST_S3_URL=http://localhost:8333
 BUF        ?= go run github.com/bufbuild/buf/cmd/buf@v1.76.0
 

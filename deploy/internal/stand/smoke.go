@@ -44,7 +44,7 @@ func Smoke(ctx context.Context, c *Client, pool string, say func(string)) (err e
 	}()
 	step("create a scenario", func() error {
 		made, err := c.Scenarios.CreateScenario(ctx, &v1.CreateScenarioRequest{ProjectId: project, Name: "Checkout", Spec: &v1.ScenarioSpec{
-			Image: "canaryguard/canary-http:local", Env: map[string]string{"TARGET_URL": ShopURL},
+			Image: Image("canary-http"), Env: map[string]string{"TARGET_URL": ShopURL},
 			Limits: &v1.Limits{CpuMillis: 1000, MemoryMb: 128, Pids: 32}, Timeout: durationpb.New(time.Minute),
 		}})
 		scenario = made.GetScenario().GetId()
@@ -72,24 +72,37 @@ func Smoke(ctx context.Context, c *Client, pool string, say func(string)) (err e
 		}
 	})
 	step("watch the run live", func() error {
-		steps, lines := 0, 0
-		var last *v1.Run
-		if err := c.Watch(ctx, run, 0, func(m *v1.WatchRunResponse) bool {
-			switch e := m.GetEvent().GetEvent(); {
-			case e.GetStepPass() != nil:
-				steps++
-			case e.GetLogChunk() != nil:
-				lines++
-			}
-			last = m.GetFinished()
-			return last == nil
-		}); err != nil {
-			return err
-		}
-		if last.GetStatus() != v1.RunStatus_RUN_STATUS_PASSED || steps != 7 || lines == 0 {
-			return fmt.Errorf("got %v (%s), %d steps, %d log lines, want PASSED, 7 steps and some lines", last.GetStatus(), last.GetReason(), steps, lines)
-		}
-		return nil
+		return c.WatchCheckout(ctx, run)
 	})
 	return err
+}
+
+// WatchCheckout ждёт и итог запуска, и последнее событие SDK. Они могут
+// прийти в любом порядке даже при подключении к уже завершённому запуску.
+func (c *Client) WatchCheckout(ctx context.Context, run string) error {
+	var result *v1.Run
+	steps, failures, lines, ends := 0, 0, 0, 0
+	err := c.Watch(ctx, run, 0, func(m *v1.WatchRunResponse) bool {
+		if r := m.GetFinished(); r != nil && (result == nil || r.GetRevision() > result.GetRevision()) {
+			result = r
+		}
+		switch e := m.GetEvent().GetEvent(); {
+		case e.GetStepPass() != nil:
+			steps++
+		case e.GetStepFail() != nil:
+			failures++
+		case e.GetLogChunk() != nil:
+			lines++
+		case e.GetScenarioComplete() != nil:
+			ends++
+		}
+		return result == nil || (result.GetStatus() == v1.RunStatus_RUN_STATUS_PASSED && ends == 0)
+	})
+	if err != nil {
+		return fmt.Errorf("watch Checkout after %d steps, %d log lines and %d completions: %w", steps, lines, ends, err)
+	}
+	if result.GetStatus() != v1.RunStatus_RUN_STATUS_PASSED || steps != 7 || failures != 0 || lines == 0 || ends != 1 {
+		return fmt.Errorf("unexpected Checkout result %v (%s), %d passed, %d failed steps, %d log lines, %d completions", result.GetStatus(), result.GetReason(), steps, failures, lines, ends)
+	}
+	return nil
 }
