@@ -87,6 +87,8 @@ func TestSlotsWorkTogetherAndKeepTheLease(t *testing.T) {
 	if !slices.Equal(done, []string{"a", "b", "c", "d"}) || most != 2 {
 		t.Fatalf("done %v, at most %d at once", done, most)
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	for _, run := range done {
 		if p.renewed[run] < 3 {
 			t.Errorf("run %s was renewed %d times", run, p.renewed[run])
