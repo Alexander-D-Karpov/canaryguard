@@ -2,7 +2,7 @@
 
 CanaryGuard запускает проверки веб-сервисов в Docker по cron или вручную. Шаги и логи видны в реальном времени. Уведомления о сбоях и восстановлении приходят в Telegram, Slack или через webhook.
 
-[Веб-интерфейс](https://canary.akarpov.ru/) · [Swagger UI](https://canary.akarpov.ru/docs/) · [Go-модули](https://go.akarpov.ru/canaryguard) · [Участники](https://github.com/Alexander-D-Karpov/canaryguard/graphs/contributors)
+[Веб-интерфейс](https://canary.akarpov.ru/) · [Swagger UI](https://canary.akarpov.ru/docs/) · [Go-модули](https://go.akarpov.ru/canaryguard)
 
 ## Локальный запуск
 
@@ -39,3 +39,16 @@ make smoke
 [Подключите агента через Compose](deploy/README.md#агент-на-другой-машине) и укажите его пул в расписании сценария.
 
 [Архитектура](docs/architecture.md) · [API](docs/api.md) · [Python SDK](sdk/python/README.md) · [Checkout](docs/demo.md) · [Развёртывание](docs/deploy.md)
+
+**[Участники](https://github.com/Alexander-D-Karpov/canaryguard/graphs/contributors)**
+
+<p>
+  <a href="https://github.com/Alexander-D-Karpov"><img src="https://avatars.githubusercontent.com/u/51019345?s=64" width="28" height="28" alt="Alexander-D-Karpov" title="Alexander-D-Karpov"></a>
+  <a href="https://github.com/Vainslav"><img src="https://avatars.githubusercontent.com/u/139143272?s=64" width="28" height="28" alt="Vainslav" title="Vainslav"></a>
+  <a href="https://github.com/AkkaRin11"><img src="https://avatars.githubusercontent.com/u/81064055?s=64" width="28" height="28" alt="AkkaRin11" title="AkkaRin11"></a>
+  <a href="https://github.com/bogoyavlensciiAV"><img src="https://avatars.githubusercontent.com/u/167775424?s=64" width="28" height="28" alt="bogoyavlensciiAV" title="bogoyavlensciiAV"></a>
+  <a href="https://github.com/MortuusHaron"><img src="https://avatars.githubusercontent.com/u/129862563?s=64" width="28" height="28" alt="MortuusHaron" title="MortuusHaron"></a>
+  <a href="https://github.com/nikzarch"><img src="https://avatars.githubusercontent.com/u/153365178?s=64" width="28" height="28" alt="nikzarch" title="nikzarch"></a>
+  <a href="https://github.com/Alexhappytim"><img src="https://avatars.githubusercontent.com/u/70791889?s=64" width="28" height="28" alt="Alexhappytim" title="Alexhappytim"></a>
+  <a href="https://github.com/Sinchi1"><img src="https://avatars.githubusercontent.com/u/133340035?s=64" width="28" height="28" alt="Sinchi1" title="Sinchi1"></a>
+</p>
