@@ -1,4 +1,0 @@
-extend = "python/pyproject.toml"
-
-[lint.per-file-ignores]
-"shop/shop.py" = ["E501"] # разметка страниц лежит прямо в коде
