@@ -22,11 +22,11 @@ import (
 	"go.akarpov.ru/canaryguard/common/id"
 	"go.akarpov.ru/canaryguard/common/pg/pgtest"
 	"go.akarpov.ru/canaryguard/common/rpc/rpctest"
-	"canaryguard/scheduler/internal/api"
-	"canaryguard/scheduler/internal/dispatch"
-	"canaryguard/scheduler/internal/run"
-	"canaryguard/scheduler/internal/schedule"
-	"canaryguard/scheduler/migrations"
+	"go.akarpov.ru/canaryguard/scheduler/internal/api"
+	"go.akarpov.ru/canaryguard/scheduler/internal/dispatch"
+	"go.akarpov.ru/canaryguard/scheduler/internal/run"
+	"go.akarpov.ru/canaryguard/scheduler/internal/schedule"
+	"go.akarpov.ru/canaryguard/scheduler/migrations"
 )
 
 type control struct {

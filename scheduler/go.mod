@@ -1,4 +1,4 @@
-module canaryguard/scheduler
+module go.akarpov.ru/canaryguard/scheduler
 
 go 1.27.0
 

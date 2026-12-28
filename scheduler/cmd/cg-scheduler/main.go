@@ -12,11 +12,11 @@ import (
 	"go.akarpov.ru/canaryguard/common/auth"
 	"go.akarpov.ru/canaryguard/common/pg"
 	"go.akarpov.ru/canaryguard/common/rpc"
-	"canaryguard/scheduler/internal/api"
-	"canaryguard/scheduler/internal/dispatch"
-	"canaryguard/scheduler/internal/run"
-	"canaryguard/scheduler/internal/schedule"
-	"canaryguard/scheduler/migrations"
+	"go.akarpov.ru/canaryguard/scheduler/internal/api"
+	"go.akarpov.ru/canaryguard/scheduler/internal/dispatch"
+	"go.akarpov.ru/canaryguard/scheduler/internal/run"
+	"go.akarpov.ru/canaryguard/scheduler/internal/schedule"
+	"go.akarpov.ru/canaryguard/scheduler/migrations"
 )
 
 type config struct {

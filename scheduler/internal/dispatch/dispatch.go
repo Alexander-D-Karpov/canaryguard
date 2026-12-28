@@ -14,8 +14,8 @@ import (
 	"go.akarpov.ru/canaryguard/common/auth"
 	"go.akarpov.ru/canaryguard/common/errs"
 	"go.akarpov.ru/canaryguard/common/wake"
-	"canaryguard/scheduler/internal/run"
-	"canaryguard/scheduler/internal/schedule"
+	"go.akarpov.ru/canaryguard/scheduler/internal/run"
+	"go.akarpov.ru/canaryguard/scheduler/internal/schedule"
 )
 
 const (

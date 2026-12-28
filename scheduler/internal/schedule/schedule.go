@@ -12,7 +12,7 @@ import (
 	"go.akarpov.ru/canaryguard/common/errs"
 	"go.akarpov.ru/canaryguard/common/id"
 	"go.akarpov.ru/canaryguard/common/valid"
-	"canaryguard/scheduler/internal/run"
+	"go.akarpov.ru/canaryguard/scheduler/internal/run"
 )
 
 type Schedule struct {

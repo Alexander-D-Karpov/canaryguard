@@ -17,9 +17,9 @@ import (
 	"go.akarpov.ru/canaryguard/common/id"
 	"go.akarpov.ru/canaryguard/common/valid"
 	"go.akarpov.ru/canaryguard/common/wake"
-	"canaryguard/scheduler/internal/dispatch"
-	"canaryguard/scheduler/internal/run"
-	"canaryguard/scheduler/internal/schedule"
+	"go.akarpov.ru/canaryguard/scheduler/internal/dispatch"
+	"go.akarpov.ru/canaryguard/scheduler/internal/run"
+	"go.akarpov.ru/canaryguard/scheduler/internal/schedule"
 )
 
 const (
