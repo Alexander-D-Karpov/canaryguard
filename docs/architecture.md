@@ -2,27 +2,9 @@
 
 ## Схема
 
-```mermaid
-flowchart LR
-  user([Браузер, CI]) -->|HTTPS, WebSocket| web[web: nginx]
-  subgraph server[Сервер]
-    web --> control & scheduler & telemetry & history & notifier
-    scheduler -->|сценарий с секретами| control
-    notifier -->|имя сценария| control
-    telemetry -->|события| history
-    history & notifier -->|итоги запусков| scheduler
-    control & scheduler & notifier --- pgc[(pg-control)]
-    history --- pgt[(pg-telemetry)]
-    telemetry --- s3[(S3)]
-    telemetry --- q[/очередь на диске/]
-  end
-  subgraph node[Любая машина с Docker, можно за NAT]
-    agent -->|задания, события, файлы| web
-    canary[контейнер с тестом] -->|события, файлы| agent
-    agent --- qa[/очередь на диске/]
-  end
-  notifier -->|webhook| out([Telegram, Slack])
-```
+Браузер, CI и агент обращаются к платформе через nginx. Агент сам открывает соединение с сервером, поэтому может работать за NAT. Контейнер теста передаёт события и файлы агенту в сети Docker.
+
+![Клиенты, маршрутизация через nginx и хранилища сервисов](img/topology.svg)
 
 При запросе с API-ключом сервис получает права у `control` и кеширует их на 30 секунд.
 
@@ -43,6 +25,8 @@ flowchart LR
 У каждого сервиса своя схема и своя роль в базе. Чужих таблиц он не видит, за чужими данными ходит через API. Поэтому любой сервис можно заменить, не трогая остальные.
 
 ## Путь одного запуска
+
+![Потоки результатов, событий и файлов от агента к сервисам](img/run-flow.svg)
 
 1. Наступил срок. `scheduler` создаёт запуск `QUEUED`. Если прошлый запуск этого расписания ещё идёт, новый сразу `SKIPPED`.
 2. Агент спрашивает задание. `scheduler` бронирует запуск, берёт у `control` сценарий, где ссылки на секреты уже заменены значениями, выпускает токен и отдаёт задание. Запуск `RUNNING`, аренда 60 секунд.

@@ -55,6 +55,22 @@ Compose назначает подсети явно. Это позволяет и
 
 Заняты порты: поменяйте в `.env` `WEB_PORT`, `SHOP_PORT` и `PUBLIC_URL`, потом `make up`.
 
+## Агент на другой машине
+
+В **Settings → API keys** создайте ключ с правами **Agent** для пула `fog`. На машине с Docker создайте файл настроек в корне репозитория.
+
+```bash
+test -e .env.agent || install -m 600 deploy/agent.env.example .env.agent
+```
+
+В `.env.agent` задайте адрес платформы `SERVER_URL`, ключ `AGENT_KEY`, уникальное имя `AGENT_NAME` и пул `AGENT_POOL=fog`. Ограничьте список разрешённых образов параметром `ALLOWED_IMAGES`.
+
+```bash
+docker compose --env-file .env.agent -f deploy/compose.agent.yaml up -d --build
+```
+
+Убедитесь, что на странице **Agents** рядом с именем появился статус **Online**. Выберите пул `fog` в расписании сценария.
+
 ## Проверка и установка
 
 - [Тестирование и 14 сквозных проверок](../docs/testing.md)

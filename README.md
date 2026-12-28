@@ -1,156 +1,41 @@
-<div align="center">
-
-<img src="web/public/favicon.svg" width="72" alt="">
-
 # CanaryGuard
 
-Проверки пользовательских сценариев по расписанию.<br>
-История запусков, логи в реальном времени и уведомления о сбоях.
+CanaryGuard запускает проверки веб-сервисов в Docker по cron или вручную. Шаги и логи видны в реальном времени. Уведомления о сбоях и восстановлении приходят в Telegram, Slack или через webhook.
 
-[Запуск](#запуск) | [Архитектура](#архитектура) | [Модули](#модули) | [Свой тест](#свой-тест) | [Проверки](#проверки) | [Документация](#документация)
+[Веб-интерфейс](https://canary.akarpov.ru/) · [Swagger UI](https://canary.akarpov.ru/docs/) · [Go-модули](https://go.akarpov.ru/canaryguard) · [Участники](https://github.com/Alexander-D-Karpov/canaryguard/graphs/contributors)
 
-</div>
+## Локальный запуск
 
-![Время ответа и результаты отдельных шагов за последний час](docs/img/scenario.png)
-
-CanaryGuard запускает тесты в Docker и показывает результат каждого шага. Например, сценарий Checkout раз в минуту входит в тестовый магазин, ищет товар, добавляет его в корзину и оплачивает заказ. Если платёжный сервис вернёт 502, в истории будет виден сбой на шаге `Pay` вместе с логом запроса.
-
-- Запускайте контейнеры вручную или по cron. Для каждого сценария можно задать лимиты CPU, памяти, числа процессов, времени выполнения и тишины.
-- Подключайте агентов из других сетей, в том числе из-за NAT. При обрыве связи агент сохраняет события и файлы на диске.
-- Смотрите доступность, p50, p95 и p99 по сценарию и отдельным шагам за час, сутки, 7 или 30 дней.
-- Настройте Telegram, Slack или webhook. Укажите, сколько последовательных сбоев считать инцидентом. После восстановления придёт отдельное сообщение.
-
-## Запуск
-
-Понадобятся Docker с плагином Compose, Git, make, 4 ГБ памяти и свободные порты 8090 и 8091. Выполните команды в терминале.
+Нужны Git, make, Docker с Compose и Buildx, 4 ГБ памяти и свободные порты `8090` и `8091`.
 
 ```bash
-git clone https://github.com/Alexander-D-Karpov/canaryguard.git
+git clone --branch v1.0.0 --depth 1 https://github.com/Alexander-D-Karpov/canaryguard.git
 cd canaryguard
 make up
 make demo
 make smoke
 ```
 
-`make up` собирает образы и при первом запуске создаёт `.env`. Команда `make demo` добавляет тестовый магазин и сценарии. Проверка `make smoke` создаёт временный проект, ждёт запуска по расписанию и сверяет итог, семь шагов и лог.
+Войдите на [localhost:8090](http://localhost:8090/) под именем `admin`. Чтобы посмотреть пароль, выполните `grep '^ADMIN_PASSWORD=' .env`.
 
-Откройте [CanaryGuard](http://localhost:8090) и войдите под именем `admin`. Чтобы посмотреть пароль в своём терминале, выполните команду из корня репозитория.
+Сценарий **Demo → Checkout** раз в минуту проверяет покупку в тестовом магазине. Успешный запуск получает статус **Passed** и сохраняет чек `receipt.json` со значением `paid` в поле `status`.
 
-```bash
-grep '^ADMIN_PASSWORD=' .env
-```
+## Как проходит проверка
 
-В проекте **Demo** выберите **Checkout**. После ближайшего запуска откройте строку со статусом **Passed**. В сценарии с авторизацией восемь шагов, включая **Log in**. Инструкции по проверке сбоя оплаты и уведомлений есть в [руководстве по Checkout](docs/demo.md).
+Агент запрашивает задание у `scheduler` и запускает контейнер с ограничениями по CPU, памяти и времени. Если связь прерывается, агент сохраняет данные на диске и отправляет их после подключения.
 
-Интерфейс и [документация API](http://localhost:8090/docs/) по умолчанию доступны только с этой машины. Для внешнего доступа используйте [nginx и HTTPS](docs/deploy.md).
+![Итог запуска поступает из scheduler в history и notifier. Сервис telemetry передаёт события в history, файлы в S3.](docs/img/run-flow.svg)
 
-| Команда | Действие |
-| --- | --- |
-| `make logs SERVICE=agent` | Показать последние сообщения агента и следить за новыми |
-| `make browser` | Добавить сценарий покупки в Chromium |
-| `make down` | Остановить платформу с сохранением данных |
-| `make` | Показать список команд |
+## Команды
 
-## Архитектура
-
-```mermaid
-flowchart TB
-  user([Браузер, CI]) --> web[web: nginx и интерфейс]
-  subgraph server[Сервер]
-    web --> control & scheduler & notifier & telemetry & history
-    control & scheduler & notifier --- pgc[(PostgreSQL: управление)]
-    telemetry --> s3[(S3: файлы)]
-    telemetry -->|события| history
-    history --- pgt[(PostgreSQL: события)]
-    notifier --> out([Telegram, Slack, webhook])
-  end
-  subgraph node[Машина с Docker]
-    agent -->|задания, события, файлы| web
-    test[контейнер с тестом] -->|шаги, логи, файлы| agent
-  end
-```
-
-Планировщик ставит запуск в очередь. Свободный агент получает задание, запускает контейнер с заданными лимитами и продлевает аренду, пока идёт тест. Результаты шагов, логи и файлы появляются в интерфейсе по мере поступления.
-
-События и данные управления хранятся в отдельных базах PostgreSQL. После завершения контейнера планировщик записывает результат. Сервисы истории и уведомлений читают журнал результатов независимо друг от друга.
-
-[Описание архитектуры](docs/architecture.md) содержит схему данных, правила расчёта доступности и порядок восстановления после сбоя.
-
-## Модули
-
-| Модуль | Назначение | Технологии |
-| --- | --- | --- |
-| [control](control/README.md) | Вход, API-ключи, проекты, сценарии, секреты | Go, PostgreSQL |
-| [scheduler](scheduler/README.md) | Расписания, очередь, аренда и статусы запусков | Go, PostgreSQL |
-| [agent](agent/README.md) | Запуск контейнеров, лимиты, таймауты и отправка событий | Go, Docker Engine API |
-| [telemetry](telemetry/README.md) | Приём событий и файлов | Go, очередь на диске, S3 |
-| [history](history/README.md) | История, поток событий и метрики | Go, PostgreSQL |
-| [notifier](notifier/README.md) | Инциденты и доставка уведомлений | Go, PostgreSQL |
-| [load](load/README.md) | Нагрузочное тестирование и сверка событий | Go |
-| [web](web/README.md) | Веб-интерфейс | React, TypeScript, Vite |
-| [sdk](sdk/README.md) | Библиотека Python, примеры тестов и тестовый магазин | Python, Playwright |
-| [api](api/README.md) | Контракты и генерация клиентов | Protobuf, Connect, OpenAPI |
-| [common](common/README.md) | Авторизация, очереди и работа с базой | Go |
-| [deploy](deploy/README.md) | Сборка образов, сети, прокси и сквозные проверки | Docker Compose, nginx |
-
-## Свой тест
-
-Контейнер сообщает об успехе кодом завершения 0. Агент собирает stdout и stderr. Для отдельных шагов и файлов используйте [SDK для Python](sdk/python/README.md) или [HTTP API](docs/api.md).
-
-```python
-import os
-from urllib.request import urlopen
-
-from canaryguard import scenario, step
-
-
-@scenario("Shop health")
-def check():
-    with step("Open health endpoint"):
-        url = os.environ["TARGET_URL"].rstrip("/") + "/healthz"
-        with urlopen(url, timeout=5) as response:
-            if response.status != 200:
-                raise RuntimeError(f"Unexpected status {response.status}")
-
-
-if __name__ == "__main__":
-    check.run()
-```
-
-В **Overview → New scenario** укажите образ, переменные окружения и расписание. В сети тестового магазина используйте `TARGET_URL=http://shop:8000`. Готовый пример включает [код покупки](sdk/canaries/http/canary.py) и [Dockerfile](sdk/canaries/http/Dockerfile).
-
-По умолчанию Compose разрешает агенту запускать образы `canaryguard/*`. Для своего реестра добавьте в `.env` строку вида `ALLOWED_IMAGES=canaryguard/*,registry.example.com/shop/*` и повторите `make up`.
+- `make smoke` проверяет запуск по расписанию и получение событий.
+- `make logs SERVICE=agent` показывает логи агента.
+- `make down` останавливает стенд с сохранением данных.
+- `make setup && make verify` устанавливает зависимости и запускает [проверки кода](docs/testing.md).
+- `make e2e` проверяет 14 сценариев на отдельном стенде, включая обрыв связи и отказ S3.
 
 ## Агент на другой машине
 
-1. В **Settings → API keys** создайте ключ с пресетом **Agent** и пулом `fog`.
-2. На машине с Docker скачайте репозиторий. Из корня проекта выполните `cp deploy/agent.env.example .env.agent` и `chmod 600 .env.agent`.
-3. Укажите в `.env.agent` адрес платформы, ключ и уникальное имя агента. Запустите Compose.
+[Подключите агента через Compose](deploy/README.md#агент-на-другой-машине) и укажите его пул в расписании сценария.
 
-```bash
-docker compose --env-file .env.agent -f deploy/compose.agent.yaml up -d --build
-```
-
-Проверьте статус **Online** на странице **Agents**. Чтобы направить тест на эту машину, выберите пул `fog` в его расписании.
-
-## Проверки
-
-| Команда | Что проверяет |
-| --- | --- |
-| `make smoke` | Запуск по расписанию, контейнер, поток событий и итог на работающей платформе |
-| `make e2e` | 14 проверок на отдельном стенде, включая отключение сети, остановку агента и сбои хранилища |
-| `make setup`, затем `make verify` | Форматирование, статический анализ, типы, тесты сервисов, SDK и интерфейса |
-| `make load` | Приём 2000 событий в секунду от 200 канареек в течение 10 минут и сверку с историей |
-
-Для проверки исходного кода нужны Docker, Go 1.27, gcc, Node.js 24 и Python 3.11 или новее. [Инструкция по тестированию](docs/testing.md) описывает запуск отдельных проверок и подготовку базы и S3.
-
-## Документация
-
-- [Архитектура и статусы запусков](docs/architecture.md)
-- [API, авторизация и примеры запросов](docs/api.md)
-- [Установка на сервер, HTTPS и резервное копирование](docs/deploy.md)
-- [Checkout и диагностика сбоев](docs/demo.md)
-- [Проверка кода и интеграционные тесты](docs/testing.md)
-- [Нагрузочный тест и результаты измерений](docs/load.md)
-- [Ограничения платформы](docs/limits.md)
-- [Публикация модулей Go и SDK](docs/release.md)
+[Архитектура](docs/architecture.md) · [API](docs/api.md) · [Python SDK](https://github.com/Alexander-D-Karpov/canaryguard/blob/v1.0.0/sdk/python/README.md) · [Checkout](docs/demo.md) · [Развёртывание](docs/deploy.md)
