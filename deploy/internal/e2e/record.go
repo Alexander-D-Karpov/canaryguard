@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -17,14 +18,19 @@ import (
 )
 
 type record struct {
-	mu        sync.Mutex
-	after     int64
+	mu    sync.Mutex
+	after int64
+	trace
+}
+
+type trace struct {
 	ids       []string
 	results   []*v1.Run
-	files     []*v1.FileAttached
-	passed    []string
-	failed    map[string]string
+	files     int
+	passed    int
+	failed    int
 	lines     int
+	ends      int
 	repeats   int
 	lag       time.Duration // самое долгое ожидание события, пока запуск шёл
 	reconnect int
@@ -48,29 +54,36 @@ func (r *record) take(m *v1.WatchRunResponse) {
 	r.ids = append(r.ids, e.GetId())
 	r.lag = max(r.lag, time.Since(e.GetTime().AsTime()))
 	switch {
+	case e.GetScenarioComplete() != nil:
+		r.ends++
 	case e.GetStepPass() != nil:
-		r.passed = append(r.passed, e.GetStepPass().GetStep())
+		r.passed++
 	case e.GetStepFail() != nil:
-		r.failed[e.GetStepFail().GetStep()] = e.GetStepFail().GetError()
+		r.failed++
 	case e.GetLogChunk() != nil:
 		r.lines++
 	case e.GetFileAttached() != nil:
-		r.files = append(r.files, e.GetFileAttached())
+		r.files++
 	}
 }
 
-func (r *record) final() *v1.Run {
+func (r *record) snapshot() trace {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	t := r.trace
+	t.ids = slices.Clone(t.ids)
+	t.results = slices.Clone(t.results)
+	return t
+}
+
+func (r trace) final() *v1.Run {
 	if len(r.results) == 0 {
 		return nil
 	}
 	return r.results[len(r.results)-1]
 }
 
-func (r *record) statuses() (out []v1.RunStatus) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+func (r trace) statuses() (out []v1.RunStatus) {
 	for _, run := range r.results {
 		out = append(out, run.GetStatus())
 	}
@@ -80,7 +93,7 @@ func (r *record) statuses() (out []v1.RunStatus) {
 // follow читает поток в фоне и после обрыва подключается снова, как страница.
 // Если dropEvery больше нуля, рвёт связь сам после стольких сообщений.
 func follow(ctx context.Context, c *stand.Client, run string, dropEvery int) *record {
-	r := &record{failed: map[string]string{}}
+	r := &record{}
 	go func() {
 		for ctx.Err() == nil {
 			n := 0
@@ -104,11 +117,24 @@ func follow(ctx context.Context, c *stand.Client, run string, dropEvery int) *re
 	return r
 }
 
-// complete проверяет, что от теста дошло всё: номера SDK идут подряд с единицы и
-// последнее событие это конец сценария.
-func (r *record) complete() error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+// Итог, файл и события идут через независимые очереди. После обрыва связи
+// итог и чек могут прийти раньше последней пачки событий SDK.
+func (r trace) checkoutReady() bool {
+	return r.final().GetStatus() == passed && r.files > 0 && r.ends > 0
+}
+
+func (r trace) checkCheckout() error {
+	return errors.Join(
+		r.complete(),
+		expect(r.final().GetStatus() == passed, "result %v, want PASSED", r.final().GetStatus()),
+		expect(r.files == 1, "%d files, want 1", r.files),
+		expect(r.ends == 1, "%d scenario completions, want 1", r.ends),
+		expect(r.passed == 7 && r.failed == 0, "%d passed, %d failed steps, want 7 passed", r.passed, r.failed),
+	)
+}
+
+// Номера SDK идут подряд с единицы. Позиции в общем журнале могут иметь пропуски.
+func (r trace) complete() error {
 	numbers := map[string][]int{}
 	seen := map[string]bool{}
 	for _, id := range r.ids {
@@ -133,7 +159,7 @@ func (r *record) complete() error {
 			return fmt.Errorf("events of %s are out of order", prefix)
 		}
 		// Номер занимает и приложенный файл, он приходит под своим id.
-		if want := list[len(list)-1] - len(r.files); len(list) != want {
+		if want := list[len(list)-1] - r.files; len(list) != want {
 			return fmt.Errorf("%d events of %d arrived", len(list), want)
 		}
 	}

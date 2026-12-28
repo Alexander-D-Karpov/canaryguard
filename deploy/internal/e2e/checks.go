@@ -101,25 +101,20 @@ func liveStream(ctx context.Context, s *suite) error {
 	}
 	steady, jumpy := follow(ctx, s.Client, run, 0), follow(ctx, s.Client, run, 3)
 	if err := eventually(ctx, "steps come while the run goes on", func() (bool, error) {
-		steady.mu.Lock()
-		defer steady.mu.Unlock()
-		return len(steady.passed) >= 2 && len(steady.results) == 0, nil
+		t := steady.snapshot()
+		return t.passed >= 2 && t.final() == nil, nil
 	}); err != nil {
 		return err
 	}
-	if err := eventually(ctx, "both streams got the result and the file", func() (bool, error) {
-		return steady.final() != nil && jumpy.final() != nil && len(steady.files) == 1 && len(jumpy.files) == 1, nil
-	}); err != nil {
-		return err
-	}
-	if err := errors.Join(steady.complete(), jumpy.complete()); err != nil {
-		return err
-	}
-	return errors.Join(
-		expect(slices.Equal(steady.ids, jumpy.ids), "streams differ: %d and %d events", len(steady.ids), len(jumpy.ids)),
-		expect(steady.lag < 3*time.Second, "an event reached the page %v late", steady.lag),
-		expect(jumpy.reconnect >= 5, "only %d reconnects", jumpy.reconnect),
-		expect(steady.final().GetStatus() == passed, "result %v", steady.final().GetStatus()))
+	var a, b trace
+	err = eventually(ctx, "both streams got the result, receipt and scenario completion", func() (bool, error) {
+		a, b = steady.snapshot(), jumpy.snapshot()
+		return a.checkoutReady() && b.checkoutReady(), nil
+	})
+	return errors.Join(err, a.checkCheckout(), b.checkCheckout(),
+		expect(slices.Equal(a.ids, b.ids), "streams differ: %d and %d events", len(a.ids), len(b.ids)),
+		expect(a.lag < 3*time.Second, "an event reached the page %v late", a.lag),
+		expect(b.reconnect >= 5, "only %d reconnects", b.reconnect))
 }
 
 func badCanaries(ctx context.Context, s *suite) error {
@@ -374,69 +369,56 @@ func deadShop(ctx context.Context, s *suite) (err error) {
 	return errors.Join(err, expect(got.GetStatus() == failed && strings.HasPrefix(got.GetReason(), "Open home page: "), "%v (%s)", got.GetStatus(), got.GetReason()))
 }
 
-func (s *suite) outage(ctx context.Context, length time.Duration) (*record, *scene, error) {
-	sc, err := s.scene(ctx, "Outage", spec{image: "canary-http", env: shopEnv(map[string]string{"STEP_DELAY": "7"}), timeout: 3 * time.Minute})
-	if err != nil {
-		return nil, nil, err
-	}
-	run, err := sc.start(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	r := follow(ctx, s.Client, run, 0)
-	if err := eventually(ctx, "the first step passed", func() (bool, error) {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		return len(r.passed) >= 1, nil
-	}); err != nil {
-		return r, sc, err
-	}
-	if r.final() != nil {
-		return r, sc, errors.New("the run finished before the outage")
-	}
-	plug, err := s.machine.unplug(ctx)
-	if err != nil {
-		return r, sc, err
-	}
-	_ = backoff.Sleep(ctx, length)
-	r.mu.Lock()
-	seen := len(r.passed)
-	r.mu.Unlock()
-	return r, sc, errors.Join(plug(), expect(seen < 7, "events came while the agent was unplugged"))
-}
-
 func shortOutage(ctx context.Context, s *suite) error {
-	r, sc, err := s.outage(ctx, 30*time.Second)
-	if err != nil {
-		return err
-	}
-	if err := eventually(ctx, "the result and the file came", func() (bool, error) { return r.final() != nil && len(r.files) == 1, nil }); err != nil {
-		return err
-	}
-	runs, err := sc.runs(ctx)
-	return errors.Join(err, r.complete(),
-		expect(len(runs) == 1, "%d runs, want 1", len(runs)),
-		expect(slices.Equal(r.statuses(), []v1.RunStatus{passed}), "results %v, want only PASSED", r.statuses()),
-		expect(len(r.passed) == 7, "%d steps", len(r.passed)))
+	return s.outage(ctx, 30*time.Second, []v1.RunStatus{passed})
 }
 
 func longOutage(ctx context.Context, s *suite) error {
-	r, sc, err := s.outage(ctx, 100*time.Second)
+	return s.outage(ctx, 100*time.Second, []v1.RunStatus{lost, passed})
+}
+
+func (s *suite) outage(ctx context.Context, length time.Duration, want []v1.RunStatus) error {
+	sc, err := s.scene(ctx, "Outage", spec{image: "canary-http", env: shopEnv(map[string]string{"STEP_DELAY": "7"}), timeout: 3 * time.Minute})
 	if err != nil {
 		return err
 	}
-	// Та же «страница», без переподключения, сначала видела LOST.
-	if first := r.final(); first.GetStatus() != lost {
-		return fmt.Errorf("during the outage the run was %v, want LOST", first.GetStatus())
-	}
-	if err := eventually(ctx, "the real result came", func() (bool, error) { return r.final().GetStatus() == passed && len(r.files) == 1, nil }); err != nil {
+	run, err := sc.start(ctx)
+	if err != nil {
 		return err
 	}
+	r := follow(ctx, s.Client, run, 0)
+	if err := eventually(ctx, "the first step passed", func() (bool, error) {
+		return r.snapshot().passed >= 1, nil
+	}); err != nil {
+		return err
+	}
+	if r.snapshot().final() != nil {
+		return errors.New("the run finished before the outage")
+	}
+	plug, err := s.machine.unplug(ctx)
+	if err != nil {
+		return err
+	}
+	waitErr := backoff.Sleep(ctx, length)
+	// Проверяем LOST до подключения, пока агент ещё не мог исправить итог.
+	during := r.snapshot()
+	if err := errors.Join(waitErr, plug(),
+		expect(during.passed < 7, "events came while the agent was unplugged"),
+		expect(slices.Equal(during.statuses(), want[:len(want)-1]), "results during outage %v, want %v", during.statuses(), want[:len(want)-1])); err != nil {
+		return err
+	}
+	var delivered trace
+	err = eventually(ctx, "the result, receipt and scenario completion arrived", func() (bool, error) {
+		delivered = r.snapshot()
+		return delivered.checkoutReady(), nil
+	})
+	if err != nil {
+		return errors.Join(err, delivered.checkCheckout())
+	}
 	runs, err := sc.runs(ctx)
-	return errors.Join(err, r.complete(),
+	return errors.Join(err, delivered.checkCheckout(),
 		expect(len(runs) == 1, "%d runs, want 1", len(runs)),
-		expect(slices.Equal(r.statuses(), []v1.RunStatus{lost, passed}), "results %v", r.statuses()),
-		expect(len(r.passed) == 7, "%d steps", len(r.passed)))
+		expect(slices.Equal(delivered.statuses(), want), "results %v, want %v", delivered.statuses(), want))
 }
 
 func killedAgent(ctx context.Context, s *suite) (err error) {
@@ -529,9 +511,9 @@ func storageOutage(ctx context.Context, s *suite) (err error) {
 		defer r.mu.Unlock()
 		return len(r.ids) >= sent, nil
 	}); err != nil {
-		return fmt.Errorf("%w, %d arrived", err, len(r.ids))
+		return fmt.Errorf("%w, %d arrived", err, len(r.snapshot().ids))
 	}
-	if err := r.complete(); err != nil {
+	if err := r.snapshot().complete(); err != nil {
 		return err
 	}
 
