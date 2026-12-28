@@ -4,6 +4,7 @@ TOOLS     = $(COMPOSE) run --rm --no-deps -T tools
 
 GO_MODULES := api common control scheduler telemetry history notifier agent load deploy
 MODULE     ?= $(GO_MODULES)
+WEB_TEST_WORKERS ?= 2
 TEST_ENV   := TEST_DATABASE_URL="postgres://postgres:test@localhost:5499/postgres?sslmode=disable" TEST_S3_URL=http://localhost:8333
 BUF        ?= go run github.com/bufbuild/buf/cmd/buf@v1.76.0
 
@@ -72,7 +73,7 @@ test-sdk: ## тесты SDK, магазина и канареек
 	cd sdk && ruff check . && python3 -m pytest -q tests
 
 test-web: ## проверка типов, стиля, тесты и браузер
-	cd web && npm ci --no-fund --no-audit && npm run check && npm run lint && npm test && npm run e2e
+	cd web && npm ci --no-fund --no-audit && npm run check && npm run lint && npm test && npm run e2e -- --workers=$(WEB_TEST_WORKERS)
 
 gen: ## собрать код и описание API из proto
 	cd web && npm ci --no-fund --no-audit
